@@ -47,6 +47,17 @@ const MAX_LAST: u64 = 1 << 62;
 /// factor is enough.
 pub const PARTIAL_FACTOR: u64 = 6;
 
+/// Copies of the loop body the clone path emits. Cloning does not shorten a
+/// carried dependency chain; it amortizes the loop's test and back-jump over
+/// several independent iterations, which is what keeps the execution units of a
+/// latency-bound kernel (libcall or `sqrt` per iteration) busy.
+pub const CLONE_FACTOR: u64 = 4;
+
+/// Widest loop body the clone path will copy. Every copy is real code, so a body
+/// that is already large would cost more in I-cache than the amortized branches
+/// save.
+pub const CLONE_MAX_INSTS: usize = 24;
+
 /// Partial factor for a loop whose forcing term is a recomputable atom (`i | 1`).
 /// Rebuilding each atom per step costs O(factor^2) multiplies, so a large factor
 /// is counter-productive; 2 keeps every multiply shallow and independent.
@@ -86,6 +97,55 @@ struct Plan {
     iv_left: bool,
     /// Constant step applied to the induction variable per iteration.
     delta: u64,
+}
+
+/// Fuse a block into its unique predecessor when the edge between them is an
+/// argument-free `jump` and the block takes no parameters. The frontend splits a
+/// straight-line sequence across MIR basic blocks, so a loop body routinely
+/// arrives as two blocks with a plain jump between them; every loop analysis
+/// below wants one block per body, and the fused shape also lets the backend lay
+/// the body out without the extra edge.
+fn merge_blocks(func: &mut ir::Function) {
+    loop {
+        let mut merged = false;
+        let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
+        for block in func.layout.blocks().collect::<Vec<_>>() {
+            if Some(block) == func.layout.entry_block() {
+                continue;
+            }
+            if !func.dfg.block_params(block).is_empty() {
+                continue;
+            }
+            let mut preds = cfg.pred_iter(block).map(|p| p.block);
+            let Some(pred) = preds.next() else { continue };
+            if preds.next().is_some() || pred == block {
+                continue;
+            }
+            let Some(pterm) = func.layout.last_inst(pred) else { continue };
+            let ir::InstructionData::Jump { destination, .. } = &func.dfg.insts[pterm] else {
+                continue;
+            };
+            if destination.block(&func.dfg.value_lists) != block
+                || destination.args(&func.dfg.value_lists).next().is_some()
+            {
+                continue;
+            }
+            for inst in func.layout.block_insts(block).collect::<Vec<_>>() {
+                func.layout.remove_inst(inst);
+                func.layout.insert_inst(inst, pterm);
+            }
+            func.layout.remove_inst(pterm);
+            func.layout.remove_block(block);
+            if crate::tunables::unroll_debug() {
+                eprintln!("[unroll]   merged {block:?} into {pred:?}");
+            }
+            merged = true;
+            break;
+        }
+        if !merged {
+            return;
+        }
+    }
 }
 
 /// Collapse blocks that only forward their arguments to another block.
@@ -388,6 +448,9 @@ pub fn run(func: &mut ir::Function, analyses: &mut crate::analyses::Analyses) {
     let multi_block = func.layout.blocks().nth(1).is_some();
     if multi_block && crate::tunables::collapse_forwarders_enabled() {
         collapse_forwarders(func);
+        if crate::tunables::merge_blocks_enabled() {
+            merge_blocks(func);
+        }
         analyses.invalidate();
     }
     // Dump the IR before `narrow_uint_fcvt` so that single-block functions
@@ -1725,9 +1788,36 @@ fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) {
             return;
         }
     }
-    if crate::tunables::unroll_clone() {
-        apply_clone(func, plan, factor);
+    if crate::tunables::unroll_clone()
+        && body_len(func, plan) <= CLONE_MAX_INSTS
+        && clone_allowed(func, plan)
+    {
+        let factor = factor.min(crate::tunables::clone_factor());
+        if factor >= 2 {
+            apply_clone(func, plan, factor);
+        }
     }
+}
+
+/// Whether the clone path may copy this body. A body that touches memory is the
+/// backend vectorizer's target, and it matches the loop's own shape (`i += 1`
+/// feeding the back edge); cloning replaces that with a guarded fan-out, so the
+/// loop would silently stop being vectorized. Calls are allowed: the vectorizer
+/// never handles them, and duplicating a call site is exactly what buys ILP in a
+/// call-bound loop.
+fn clone_allowed(func: &ir::Function, plan: &Plan) -> bool {
+    func.layout.block_insts(plan.body).all(|inst| {
+        if inst == plan.back_edge {
+            return true;
+        }
+        let op = func.dfg.insts[inst].opcode();
+        !(op.can_load() || op.can_store() || op.can_trap() || op.is_branch() || op.is_return())
+    })
+}
+
+/// Instruction count of the loop body, including its terminator.
+fn body_len(func: &ir::Function, plan: &Plan) -> usize {
+    func.layout.block_insts(plan.body).count()
 }
 
 /// The values passed back to the header, in parameter order.

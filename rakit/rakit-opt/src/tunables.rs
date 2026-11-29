@@ -172,10 +172,30 @@ pub fn atom_enabled() -> bool {
     *V.get_or_init(|| !flag("RAKIT_NO_ATOM"))
 }
 
-/// Whether the unroller may clone the loop body (`RAKIT_UNROLL_CLONE`).
+/// Whether the unroller may clone the loop body (`RAKIT_NO_UNROLL_CLONE` off).
 pub fn unroll_clone() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| flag("RAKIT_UNROLL_CLONE"))
+    *V.get_or_init(|| !flag("RAKIT_NO_UNROLL_CLONE"))
+}
+
+/// How many copies of the loop body the clone path emits (`RAKIT_CLONE_FACTOR`,
+/// default 4). Cloning amortizes the loop's test and back-jump over several
+/// independent iterations, which is what keeps a latency-bound kernel's
+/// execution units busy; it does not shorten a carried dependency chain, so the
+/// affine paths keep their own (much larger) factor.
+pub fn clone_factor() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_CLONE_FACTOR") {
+        Some(v) => v.parse().unwrap_or(crate::passes::unroll::CLONE_FACTOR),
+        None => crate::passes::unroll::CLONE_FACTOR,
+    })
+}
+
+/// Whether the unroller fuses a jump-only successor block into its predecessor
+/// (`RAKIT_NO_MERGE` disables it).
+pub fn merge_blocks_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| !flag("RAKIT_NO_MERGE"))
 }
 
 /// Whether the unroller collapses trivial forwarding latches

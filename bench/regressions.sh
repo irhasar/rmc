@@ -66,6 +66,7 @@ inplace 12776226417588255163
 tail 6121779849389533154
 u8 2907005038580616411'
 check t_vectorize_unit 'unit 12776226417588255163'
+check t_unroll_clone 'clone 29814127.79270214'
 check t_vectorize_guard 'guard 17715399688492003866 tail4=true'
 check t_vectorize_dyn $'dyn 12776226417588255163 n=1000
 zero 12342691297999224719 unchanged=true
@@ -739,6 +740,34 @@ for fx in t_vectorize_unit t_vectorize_guard t_vectorize_dyn t_vectorize_multi; 
         echo "[regression] $fx: objdump unavailable, skipping SIMD assertion" >&2
     fi
 done
+
+# A pure-compute loop must be cloned: the wide path holds one `sqrtsd` per copy
+# plus the single-step fallback, so fewer than four means the clone path stopped
+# firing (it needs the block merge plus `RAKIT_CLONE_FACTOR`). The kill switch
+# must bring the count back down, which also proves the count tracks the pass and
+# not the libc fallback.
+if command -v objdump >/dev/null 2>&1; then
+    wide=$(objdump -d "$TMP/t_unroll_clone_M" --no-show-raw-insn 2>/dev/null | grep -c sqrtsd)
+    if ! env -u RAKIT_HOST_LLVM RAKIT_NO_UNROLL_CLONE=1 "$ROOT/rakit/dist/bin/rustc-rakit" \
+        --target "$TARGET" -C opt-level=3 "$BENCH/tests/t_unroll_clone.rs" \
+        -o "$TMP/t_unroll_clone_noclone" --edition 2021 >"$TMP/t_unroll_clone_noclone.compile" 2>&1; then
+        echo "[regression] t_unroll_clone NO_UNROLL_CLONE=1: compile failed" >&2
+        fail=1
+        narrow=99
+    else
+        narrow=$(objdump -d "$TMP/t_unroll_clone_noclone" --no-show-raw-insn 2>/dev/null | grep -c sqrtsd)
+    fi
+    if [ "${wide:-0}" -lt 4 ]; then
+        echo "[regression] t_unroll_clone: loop not cloned ($wide sqrtsd, want >= 4)" >&2
+        fail=1
+    fi
+    if [ "${narrow:-0}" -ge "${wide:-0}" ]; then
+        echo "[regression] t_unroll_clone: RAKIT_NO_UNROLL_CLONE did not reduce the copies ($narrow vs $wide)" >&2
+        fail=1
+    fi
+else
+    echo "[regression] t_unroll_clone: objdump unavailable, skipping clone assertion" >&2
+fi
 
 # Two eligible loops in one function must BOTH vectorize (2 pmuludq each -> >=4);
 # an early exit after the first match would leave the second scalar (2).

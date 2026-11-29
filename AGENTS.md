@@ -1,3 +1,48 @@
+## Session (2026-11-24, branch `rakit-exp16`) — block merge + clone unroll (on by default)
+
+- **`merge_blocks`** (`rakit-opt/src/passes/unroll.rs`, off with `RAKIT_NO_MERGE`):
+  fuses a block into its unique predecessor when the edge is an argument-free
+  `jump` and the block takes no parameters, iterated to a fixpoint. The frontend
+  splits straight-line code across MIR blocks, so a loop body routinely arrives
+  as `header -> B1 -> B2 -> header`; `analyze` requires the header's then-arm to
+  *be* the body, so every such loop was silently left alone.
+- **The clone path is now on by default** with `RAKIT_CLONE_FACTOR` (4) instead
+  of the affine factor (128): 128 body copies is pure code bloat, which is why
+  the old `RAKIT_UNROLL_CLONE` experiment measured as a loss. `CLONE_MAX_INSTS`
+  (24) caps the body; `RAKIT_NO_UNROLL_CLONE` disables the path.
+- **The clone path must not touch memory loops.** Cloning replaces the `i += 1`
+  back edge with a guarded fan-out, which hides the loop from the backend
+  vectorizer (`vendor/rakit-codegen/src/vectorize.rs`, runs after the egraph).
+  Measured: with cloning enabled on `c[i] = (a[i]^b[i])*K`, `pmuludq` went 2 -> 0
+  and `t_vectorize_unit` failed. `clone_allowed` therefore rejects bodies with
+  load/store/trap/branch. Calls stay allowed: the vectorizer never handles them
+  and duplicating a call site is exactly the ILP win.
+- **Measured win** (isolated kernel `f += sqrt(i as f64)*0.5`, 20M iters):
+  70.8 -> 53.0 ms, i.e. LLVM's scalar 53.1. Manually unrolling the same loop 4x
+  in the source showed the same 25%, which is how the lever was identified.
+  Factor sweep: 4 is best (8 only adds code: 9 `sqrtsd` vs 5).
+- **Neutral on the p-suite** (A/B, min of 7, `new` / `RAKIT_NO_UNROLL_CLONE` /
+  `RAKIT_NO_MERGE`): p4 80.8 / 81.6 / 81.5, everything else within 1%. Those
+  loops are either memory loops (the vectorizer's, now excluded) or contain an
+  internal branch (bounds check, `if`), which `analyze` still rejects.
+- **Where the remaining gaps are, measured this session** (M vs L, ms):
+  - p4 `dot` (`s += a[i]*b[i] + (a[i]-b[i]).abs()`) 14.2 vs 3.6. The same loop
+    over raw pointers is 8.6 vs 8.2 (bandwidth-bound), so the 4x is the missing
+    vectorization plus two bounds checks per iteration, not scalar codegen.
+  - p4 `bits` (`c[i] = (a[i].to_bits() ^ b[i].to_bits()) * K`) 10.7 vs 1.44. The
+    vectorizer does i32/f32/u8/u16/i64 lanes and map/reduction forms, but not
+    `bitcast(load.f32)` feeding an integer op, nor a 3-term expression tree.
+  - p1: its `sqrt` loop sits in a multi-block body (`if acc % 7 == 0`), so the
+    clone path cannot reach it; the loop alone is 70.8 vs 53.1.
+  - The loop-invariant `Vec` header loads (`load.i64 notrap stack_addr ss0+8`)
+    stay in the body: the slot address escapes (the `vec!` sret pointer), so
+    LICM's private-slot rule does not apply and the array stores set
+    `any_opaque_store` for the general rule.
+- **Verification:** `./y.sh build` 0; `./y.sh test --sysroot rakit` 65 suites /
+  25,368 passed / 0 failed; `regressions.sh` all fixtures pass including the new
+  `t_unroll_clone` (>= 4 `sqrtsd`, and `RAKIT_NO_UNROLL_CLONE` drops it to 2);
+  `allaxes.sh` 15 programs, every output ok, M sizes unchanged (4.06-4.15 MB).
+
 ## Session (2026-11-24, branch `rakit-exp16`) — LICM hoists loads (soundly)
 
 - **Symptom:** in `p4_simd::main` LICM moved only `iconst`s. `RAKIT_LICM_DEBUG=1`
