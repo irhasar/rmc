@@ -6545,3 +6545,26 @@ build clean, difftest 14 OK, regressions.sh all fixtures pass.
   both bigger than a pass tweak. The documented factor sweep (F=2 20.8 vs F=6
   19.4) says the loop is ILP-bound, not spill-bound, so a regalloc knob will not
   move it.
+### Design: x64 constant pool for large `iconst` ALU operands (not started)
+**Evidence.** p8's hot loop keeps each lane constant in a stack slot
+(`movabs` -> `mov %r11,0x88(%rsp)` -> `mov 0x88(%rsp),%rbx` per iteration),
+while the source literal multiplier is a **memory operand**
+(`imul 0xc8(%rip),%rbx`). So a *global-value* constant already becomes a
+rip-relative operand; only `iconst`-derived constants (the unroll pass's lane
+constants, the `fabs` mask) are stuck in registers/spills.
+**Upside (estimated).** p8: 3 reloads/iteration x (30M/6) super-iterations
+~= 15M L1 loads ~= 5 ms, i.e. the whole p8 gap (22.4 vs 18).
+**Option A (backend, general).** Add a per-function constant pool: `lower.isle`
+rules turn `(iadd x (u64_from_iconst c))` (and `imul`'s r/m operand) with a
+non-i32 `c` into `iadd x (const64 c)`, where `const64` is a pseudo that the
+emitter resolves to a rip-relative 8-byte `.rodata` entry appended per function.
+Needs: pool storage + dedup + 8-byte alignment in the object builder, an `Amode`
+rip-relative variant (or reuse `SyntheticAmode`), and ISel rules. Touches
+`lower.isle`, `inst/args.rs`, `inst/emit.rs`, `machinst/*`. Multi-session.
+**Option B (pass, narrower).** Make `apply_lanes` emit the lane constants as
+`GlobalValueData::Symbol` data objects, which ISel already folds into memory
+operands. Needs module/`Context` access in the pass (it currently takes
+`&mut Function`), i.e. a pipeline change in `src/base.rs`.
+**First step for either**: confirm `MachBuffer` can emit a rip-relative reference
+to a pool entry local to the function, and that `ObjectBuilder` can add the
+`.rodata` blob with the right alignment.
