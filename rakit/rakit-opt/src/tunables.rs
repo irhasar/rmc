@@ -15,6 +15,39 @@ fn flag(name: &str) -> bool {
     std::env::var_os(name).is_some()
 }
 
+/// How rakit trades build time against runtime performance (`RAKIT_MODE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Maximize runtime performance: run the full Rakit pass pipeline and the
+    /// inliner. Build time is sacrificed where the two conflict.
+    Release,
+    /// Maximize build speed: skip the Rakit pass pipeline and the inliner
+    /// entirely. Runtime performance is sacrificed.
+    Debug,
+}
+
+/// The selected [`Mode`], from `RAKIT_MODE=release|debug` (default `release`).
+pub fn mode() -> Mode {
+    static V: OnceLock<Mode> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_MODE").as_deref() {
+        Some("debug") => Mode::Debug,
+        None | Some("release") | Some("") => Mode::Release,
+        Some(other) => {
+            eprintln!(
+                "warning: unknown RAKIT_MODE `{other}` (expected `release` or `debug`); using `release`"
+            );
+            Mode::Release
+        }
+    })
+}
+
+/// Whether the runtime-optimising pass pipeline and inliner should run, i.e.
+/// `mode() == Release`. `RAKIT_MODE=debug` turns this off for the fastest build.
+pub fn optimize_for_runtime() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| mode() == Mode::Release)
+}
+
 /// Whether the store-forwarding pass runs at all (`RAKIT_NO_STORE_FWD` off).
 pub fn store_forward_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
