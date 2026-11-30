@@ -6534,3 +6534,14 @@ min of 7 runs. "old" = guard (all param joins rejected), "new" = loop-aware.
 | p9_u64f32 | 31.7 | 31.7 |  0% |
 So the +25 merges are a real win (p3/p5/p6 largest), nothing regressed. Post-restore:
 build clean, difftest 14 OK, regressions.sh all fixtures pass.
+- **p8_minmax disassembly (current, fresh std)**: the hot loop is
+  `_RNvCs9dB0eVc2z94_9p8_minmax4main` (5 imul, 23 `(%rsp)` refs; the `<main>`
+  label is only the 9-instruction C wrapper, so scope by the mangled name). The
+  lane constants are `movabs` into a register and then **spilled** in the
+  preheader (`mov %r11,0x88(%rsp)`) and **reloaded every iteration**
+  (`mov 0x88(%rsp),%rbx`), while the multiplier is a **memory operand**
+  (`imul 0xc8(%rip),%rbx`). Closing this needs either x64 constant-pool support
+  (so an `add`/`imul` can take the constant directly) or per-lane carried state,
+  both bigger than a pass tweak. The documented factor sweep (F=2 20.8 vs F=6
+  19.4) says the loop is ILP-bound, not spill-bound, so a regalloc knob will not
+  move it.
