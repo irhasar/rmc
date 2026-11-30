@@ -63,7 +63,7 @@ run_backend() {
 
 echo "### LLVM (stock rustc $NIGHTLY)"
 run_backend llvm "" $RUSTC_LLVM
-echo "### cg_clif upstream (own Cranelift std)"
+echo "### cg_clif upstream (own std)"
 run_backend cgclif_up "" $CG_UP
 echo "### Rakit modified (own Rakit std)"
 run_backend rakit "" $CG_MOD

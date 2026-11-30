@@ -724,7 +724,7 @@ else
 fi
 
 # `-Ctarget-feature=+avx2`/`+fma` must reach the ISA builder together with the
-# implied `+avx`: Cranelift gates every VEX encoding on `has_avx`, so a flag the
+# implied `+avx`: RAKIT gates every VEX encoding on `has_avx`, so a flag the
 # builder merely accepts still leaves the SSE2 lowering in place. The baseline
 # build must stay legacy-encoded, so this cannot be satisfied by always using VEX.
 if command -v objdump >/dev/null 2>&1; then
@@ -1145,7 +1145,7 @@ fi
 
 fi
 
-# The vectorized IR must pass the Cranelift verifier (shift counts are scalar),
+# The vectorized IR must pass the RAKIT verifier (shift counts are scalar),
 # for constant *and* runtime shift amounts.
 for f in t_vectorize_shift t_vectorize_shift_var; do
     if ! env -u RAKIT_HOST_LLVM RAKIT_VEC_VERIFY=1 "$ROOT/rakit/dist/bin/rustc-rakit" --target "$TARGET" -C opt-level=3 "$BENCH/tests/$f.rs" -o "$TMP/${f}_verify" --edition 2021 >"$TMP/${f}_verify.compile" 2>&1; then

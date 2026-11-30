@@ -563,7 +563,7 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
                 eprintln!("[bce] {:?}: VERIFY FAILED: {}", h, e);
                 let mut out = String::new();
                 let _ = rakit_codegen::write::write_function(&mut out, func);
-                std::fs::write("/tmp/bce_bad.clif", &out).ok();
+                std::fs::write("/tmp/bce_bad.rakit", &out).ok();
             }
         }
     }

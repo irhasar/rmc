@@ -69,7 +69,7 @@ macro_rules! vdbg {
     };
 }
 
-/// Whether to run the Cranelift verifier after vectorizing (`RAKIT_VEC_VERIFY`).
+/// Whether to run the RAKIT verifier after vectorizing (`RAKIT_VEC_VERIFY`).
 pub fn verify_enabled() -> bool {
     #[cfg(feature = "std")]
     {

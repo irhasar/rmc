@@ -710,18 +710,18 @@ mod tests {
     use crate::ir::types::{I32, I64};
     use crate::ir::{InstBuilder, ValueDef};
 
-    /// The fixtures must be valid CLIF: the pass may assume its input satisfies
+    /// The fixtures must be valid RAKIT IR: the pass may assume its input satisfies
     /// the same invariants the compiler's own verifier enforces, so a fixture
     /// the verifier would reject proves nothing.
     fn verify(func: &Function) {
         let flags = crate::settings::Flags::new(crate::settings::builder());
         if let Err(errors) = crate::verifier::verify_function(func, &flags) {
-            panic!("fixture is not valid CLIF:\n{}", errors);
+            panic!("fixture is not valid RAKIT IR:\n{}", errors);
         }
     }
 
     /// True when every value operand is defined in a block that dominates its
-    /// use: the SSA invariant Cranelift's register allocator relies on.
+    /// use: the SSA invariant the RAKIT register allocator relies on.
     fn ssa_dominates(func: &Function) -> bool {
         let cfg = ControlFlowGraph::with_function(func);
         let domtree = DominatorTree::with_function(func, &cfg);
