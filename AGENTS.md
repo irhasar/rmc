@@ -1,3 +1,43 @@
+## Session (2026-11-24, chasing the xmm spill) — two independent causes, both structural
+
+- **Cranelift spills loop-carried xmm values every back edge, in U as well as M.**
+  Minimal reductions, 4M elements, `--target <host> -C opt-level=3`:
+
+  | loop | M | U | L |
+  |---|---|---|---|
+  | `s += a[i]` (u64) | 2.42 | 7.42 | 1.06 |
+  | `s += a[i]` (f32) | 14.18 | 14.21 | 3.58 |
+  | `s += a[i] as f64` | 14.13 | 14.14 | 3.57 |
+
+  Integer reductions are fine in M (3x faster than U); float ones are 4x off L in
+  *both* Cranelift builds. The vcode shows `movdqu %xmm0, +off(%rsp)` at the end of
+  the body and a reload at the header, adding a store plus ~5 cycles of
+  store-forwarding to the 4-cycle `addss` chain. The CLIF is correct (the
+  accumulator is a block param), so this is a regalloc2 decision.
+- **Unrolling amortises it, and that is measured:** the same dot product written
+  with a manual 4x unroll goes **14.17 -> 6.31 ms** (L stays 3.55). So a clone
+  unroller that accepts a memory body is the right shape of fix.
+- **But p4's real loop has a second, independent problem: its accumulator is a
+  stack slot, not a phi.** `RAKIT_UNROLL_DEBUG` on the real program shows the dot
+  body as `... Imul, Load, Store, ...` with `block29 params=[]`, i.e. `s` lives in
+  memory and round-trips through it every iteration. Unrolling cannot remove that;
+  it needs the frontend to keep the local in a variable (`CPlace`/mem2reg), which
+  is the same class as the `&mut`-of-field problem recorded earlier.
+- **Why the unroller still cannot reach it.** With `RAKIT_BCE=1` the analysis does
+  accept the loop (`cand body=block29 header=block6`, no rejection), but
+  `clone_allowed` returns false because the body holds a `Store` (the iterator's
+  stack slot) *and* the bounds-check `brif`s. BCE does not remove those checks
+  either: its side-effect-free precondition rejects a body that stores.
+- **Also found: the loop bound is usually a pass-through header parameter.**
+  rustc threads a range's `end` through the loop as a phi, so `defined_in(bound)`
+  is true and `analyze` rejected every `for i in 0..v.len()` loop with "bound not
+  invariant". A sound proof exists (the back edge hands the parameter back
+  unchanged) and was written and tested; alone it changes no benchmark, so it was
+  reverted rather than kept unmeasured. It is the first piece of any future
+  multi-block unroller patch.
+- Everything from this round is reverted; tree clean at `74c1d02`, p4 back to
+  70.2 ms, suite and regressions green on that commit.
+
 ## Session (2026-11-24, p4 measured in-process) — the dot loop IS the gap
 
 - **Per-loop timings inside the real program** (`Instant` around each loop, so nothing folds
