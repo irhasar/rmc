@@ -1,3 +1,20 @@
+## Session (2026-11-24, reduction probe 3) — `match_reduction` is never reached
+- Correction to probe 2: with the `Extra` support in place and a fresh probe
+  printing at the *entry* of `match_reduction` (`MR enter <block> n=.. insts=..`),
+  main's second loop header is **never passed to `match_reduction` at all**
+  (no entry with its inst count), while `match_header` prints
+  `h=block3 chain=[block10, block12] lens=1` for it. So the *map* path claims
+  the block first; the earlier "silent return at base_and_off" conclusion was
+  wrong (base_and_off is simply never called for that loop).
+- Yet only one vector loop appears in `main` (1 `pxor`, 2 `movdqu`, 1
+  `pshufd`), so either `match_header` returns `Some` for a pure reduction and
+  `apply` emits a map body that the egraph later removes, or the plan is built
+  but not applied. **Next probe: print in `do_vectorize` which matcher fired and
+  whether `apply`/`apply_reduction` ran, per header** - that is a 6-line patch
+  and settles it.
+- Lesson: instrument at the *entry* of the matcher, not only at its exits;
+  "no exit marker printed" was misread as "a `?` gate fired" when in fact the
+  function was never called.
 ## Session (2026-11-24, reduction extra params, probe 2) — gate is `base_and_off`
 - Instrumented `match_reduction` end to end on `/tmp/red3.rs` (two indexed xor
   reductions, the second one `u ^= c[i] ^ 1` so they cannot be fused):
