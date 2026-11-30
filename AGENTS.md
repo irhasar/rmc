@@ -1,3 +1,24 @@
+## Session (2026-11-24, std rebuild) — a std rebuild changes nothing
+- Rebuilt the whole Rakit sysroot (`./y.sh build --sysroot rakit`, **14 s, peak
+  3.9 GB of 16 GB**) and re-measured: p3b fmt 12.15 ms and p2t hash 22.6 /
+  sort 12.1 ms are **identical** to the pre-rebuild numbers. The hot paths are
+  `#[inline]` instantiations living in the *user* crate's CGU, so recompiling
+  libstd cannot change them.
+- `<SipHasher13 as Hasher>::write` is a **local (`t`) symbol linked from std's
+  object**, 685 bytes, and is *not* in the user CGU's `CguBodies` - the inliner
+  reports no candidate for it at all (with `RAKIT_INLINE_MAX=400
+  RAKIT_INLINE_LEAF_MAX=400` there are 884 inlines and 93 budget rejects, all of
+  callees <= 105 insts). A cross-crate call into a prebuilt rlib can only be
+  removed by LTO, which Cranelift does not have. p2's hash half is therefore
+  structural.
+- Tried and reverted, both no-ops: a second `MemcpyInlinePass` after
+  `StoreForwardPass` (the `push_str` copy size is a `Load`, not a constant even
+  after forwarding - the fat pointer round-trips through a stack slot), and the
+  block-parameter address canonicalization from the previous entry.
+- Machine note: `y.sh build` is safe here (16 GB, 4 cores, 3.9 GB peak). The
+  "big build" crashes in earlier sessions were a 2^32-iteration test buffer, not
+  the compiler build.
+
 ## Session (2026-11-24, attribution) — p2's hash gap is 2/3 frozen SipHash
 - **Experiment (negative, reverted):** `canonicalize_param_addresses` in
   `store_forward` - rewrite a stack address threaded through block parameters to
