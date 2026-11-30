@@ -57,6 +57,101 @@ fn is_pure(func: &ir::Function, b: Block) -> bool {
     true
 }
 
+/// Conservative termination check: the header's `brif` must compare a header
+/// parameter against a loop-invariant bound, and the back edge must advance that
+/// parameter by exactly one. A non-unit step (e.g. `i += 2` toward an odd bound)
+/// or a `>`-style test may never reach the exit, so such loops are left in place
+/// rather than turned into a fall-through.
+fn advances_counter_by_one(
+    func: &ir::Function,
+    h: Block,
+    region: &BTreeSet<Block>,
+    pool: &ir::ValueListPool,
+) -> bool {
+    use ir::condcodes::IntCC;
+    let Some(term) = func.layout.last_inst(h) else { return false };
+    let ir::InstructionData::Brif { arg, .. } = &func.dfg.insts[term] else { return false };
+    let cond = func.dfg.resolve_aliases(*arg);
+    let ir::ValueDef::Result(cinst, 0) = func.dfg.value_def(cond) else { return false };
+    let ir::InstructionData::IntCompare { cond: cc, args, .. } = &func.dfg.insts[cinst] else {
+        return false;
+    };
+    // Only "increasing toward the bound" comparisons terminate with a +1 step.
+    if !matches!(
+        cc,
+        IntCC::Equal
+            | IntCC::NotEqual
+            | IntCC::UnsignedLessThan
+            | IntCC::UnsignedLessThanOrEqual
+            | IntCC::SignedLessThan
+            | IntCC::SignedLessThanOrEqual
+    ) {
+        return false;
+    }
+    let params = func.dfg.block_params(h);
+    let inv = |v: ir::Value| !defined_in_region(func, region, func.dfg.resolve_aliases(v));
+    let is_param = |v: ir::Value| params.contains(&func.dfg.resolve_aliases(v));
+    let iv = if is_param(args[0]) && inv(args[1]) {
+        func.dfg.resolve_aliases(args[0])
+    } else if is_param(args[1]) && inv(args[0]) {
+        func.dfg.resolve_aliases(args[1])
+    } else {
+        return false;
+    };
+    let Some(pos) = params.iter().position(|p| func.dfg.resolve_aliases(*p) == iv) else {
+        return false;
+    };
+    for &b in region {
+        if b == h {
+            continue;
+        }
+        let Some(succs) = successors(func, b) else { continue };
+        if !succs.contains(&h) {
+            continue;
+        }
+        let Some(lterm) = func.layout.last_inst(b) else { return false };
+        let ir::InstructionData::Jump { destination, .. } = &func.dfg.insts[lterm] else {
+            return false;
+        };
+        if destination.block(pool) != h {
+            return false;
+        }
+        let Some(new_iv) = destination.args(pool).filter_map(|a| a.as_value()).nth(pos) else {
+            return false;
+        };
+        return is_add_one(func, iv, new_iv);
+    }
+    false
+}
+
+fn defined_in_region(func: &ir::Function, region: &BTreeSet<Block>, v: ir::Value) -> bool {
+    match func.dfg.value_def(v) {
+        ir::ValueDef::Param(b, _) => region.contains(&b),
+        ir::ValueDef::Result(inst, _) => {
+            func.layout.inst_block(inst).is_some_and(|b| region.contains(&b))
+        }
+        // `Union` (multi-result grouping) and any future variant: treat as
+        // defined in the region so the termination check stays conservative.
+        _ => true,
+    }
+}
+
+fn is_add_one(func: &ir::Function, iv: ir::Value, v: ir::Value) -> bool {
+    let v = func.dfg.resolve_aliases(v);
+    let ir::ValueDef::Result(inst, 0) = func.dfg.value_def(v) else { return false };
+    let ir::InstructionData::Binary { opcode: ir::Opcode::Iadd, args, .. } = &func.dfg.insts[inst]
+    else {
+        return false;
+    };
+    let one = |x: ir::Value| -> bool {
+        let x = func.dfg.resolve_aliases(x);
+        let ir::ValueDef::Result(i, 0) = func.dfg.value_def(x) else { return false };
+        matches!(&func.dfg.insts[i], ir::InstructionData::UnaryImm { opcode: ir::Opcode::Iconst, imm, .. } if imm.bits() == 1)
+    };
+    (func.dfg.resolve_aliases(args[0]) == iv && one(args[1]))
+        || (func.dfg.resolve_aliases(args[1]) == iv && one(args[0]))
+}
+
 /// Point `inst` at `target` with no arguments: the exit is entered with an empty
 /// argument list, which is what the loop's own exit edge passes.
 fn retarget(func: &mut ir::Function, inst: Inst, target: Block) {
@@ -216,6 +311,10 @@ fn dead_loop(
             }
         }
         if escapes {
+            continue;
+        }
+        // Only delete the loop when the counter provably reaches the exit.
+        if !advances_counter_by_one(func, h, &region, pool) {
             continue;
         }
         return Some((preheader, exit, region.into_iter().collect()));
