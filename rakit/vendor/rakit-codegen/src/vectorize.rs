@@ -716,7 +716,11 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
     if s0 == s1 {
         return None;
     }
-    let b = s0;
+    // The body may be split by bounds checks (`for i in 0..n { acc ^= v[i] }`):
+    // follow the chain from the true edge back to the header, as the map path
+    // does, and treat its last block as the latch.
+    let (chain, _lens) = body_chain_checked(func, s0, h)?;
+    let b = *chain.last()?;
     let (cc, cx, cy) = icmp_parts(dfg, cond)?;
     let n_side = match cc {
         IntCC::UnsignedLessThan if dfg.resolve_aliases(cx) == i => cy,
@@ -731,12 +735,13 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
         return None;
     }
 
-    if !dfg.block_params(b).is_empty() {
+    // The chain walk already proved every block has one predecessor and no
+    // params; the latch is the block that closes on the header.
+    if !dfg.block_params(b).is_empty() || preds(func, b).len() != 1 {
         return None;
     }
-    let pb = preds(func, b);
-    if pb.len() != 1 || pb[0] != h {
-        return None;
+    if body_chain_checked(func, s1, h).is_some() {
+        return None; // ambiguous: the false edge also closes on the header
     }
     let ph = preds(func, h);
     if ph.len() != 2 || !ph.contains(&b) {
@@ -788,20 +793,22 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
     }
 
     let mut loads = Vec::new();
-    for inst in func.layout.block_insts(b) {
-        if inst == bterm {
-            continue;
-        }
-        let op = dfg.insts[inst].opcode();
-        if op.is_call() || op.other_side_effects() || op.can_store() {
-            return None;
-        }
-        if op.can_load() {
-            loads.push(inst);
-            continue;
-        }
-        if op.can_trap() {
-            return None;
+    for blk in chain.iter().copied() {
+        for inst in func.layout.block_insts(blk) {
+            if inst == bterm {
+                continue;
+            }
+            let op = dfg.insts[inst].opcode();
+            if op.is_call() || op.other_side_effects() || op.can_store() {
+                return None;
+            }
+            if op.can_load() {
+                loads.push(inst);
+                continue;
+            }
+            if op.can_trap() {
+                return None;
+            }
         }
     }
     if loads.len() != 1 {
@@ -840,20 +847,22 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
     // the back-edge argument, so the vector body reproduces exactly this update.
     let acc2r = dfg.resolve_aliases(acc2);
     let (mut acc_uses, mut l_uses, mut acc2_uses) = (0, 0, 0);
-    for inst in func.layout.block_insts(b) {
-        if inst == bterm {
-            continue;
-        }
-        for &a in dfg.insts[inst].arguments(&dfg.value_lists) {
-            let r = dfg.resolve_aliases(a);
-            if r == accr {
-                acc_uses += 1;
+    for blk in chain.iter().copied() {
+        for inst in func.layout.block_insts(blk) {
+            if inst == bterm {
+                continue;
             }
-            if r == lres {
-                l_uses += 1;
-            }
-            if r == acc2r {
-                acc2_uses += 1;
+            for &a in dfg.insts[inst].arguments(&dfg.value_lists) {
+                let r = dfg.resolve_aliases(a);
+                if r == accr {
+                    acc_uses += 1;
+                }
+                if r == lres {
+                    l_uses += 1;
+                }
+                if r == acc2r {
+                    acc2_uses += 1;
+                }
             }
         }
     }

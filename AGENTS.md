@@ -1,3 +1,25 @@
+## Session (2026-11-24, reduction chain LANDED) — bounds-checked reductions vectorize
+- `match_reduction` now walks `body_chain_checked(func, s0, h)` instead of
+  requiring the body to be the header's direct successor, scans every chain
+  block for effects and for `acc`/load-result/`acc2` use counts, and takes the
+  latch as the last chain block. A loop body split by a bounds check
+  (`for i in 0..n { acc ^= v[i] }` lowers to header -> check -> body) now
+  vectorizes: `pxor` appears in `main` and the 4M-element loop drops
+  16.3 -> 14.4 ms on the whole program.
+- Verified: `bench/regressions.sh` all fixtures pass, `allaxes.sh` 45/45 `ok`
+  (every program's stdout still matches LLVM), p4 unchanged (63.9 vs 63.2 ms,
+  its fold loop is the *iterator* form with a pointer IV, still unmatched).
+- **Still unmatched:** loops whose header has extra live params. The matcher
+  was extended to carry `Extra { params, init }` through the generated vector
+  blocks, but `fold.rs`'s indexed loop still produced no plan and no vector
+  code, so that half was reverted rather than kept unexercised. Next step is to
+  re-add it and find the gate with the stage-marker recipe below.
+- Debug recipe that found the gate: insert a `vdbg!` before every `return None`
+  in `match_reduction` (28 of them) carrying the stage number plus
+  `h` and `dfg.num_insts()`; the first attempt failed at the
+  `ph.contains(&b)` check because `b` was the header's true successor, not the
+  latch. Attribute by `insts=` (every function has a `block0`).
+
 ## Session (2026-11-24, reduction vectorization attempt) — chain fixed, still rejected
 - Shape of `for i in 0..n { t ^= c[i] }` (from `--emit=llvm-ir`, `<out>.rakit/`):
   `block2(v3: i64, v73: i32)` header `icmp ult v3, 4e6` -> `brif block6`;
