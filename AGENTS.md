@@ -58,6 +58,12 @@ hoisting it (LLVM 0.4).
 The rest of p4's gap is the `sincosf` trig loop (41 vs 38, libcall-bound) and
 the `dot` loop (4.5 vs 3.6, `addss` latency chain); `bits` is at parity.
 
+**Other axes (same build):** artifact size M/L is **0.88-0.89 on all 9
+programs** (11-12% smaller than LLVM) and compile wall is faster or equal on
+8/9 (p2 198 vs 241 ms = 0.82, p1/p3/p4/p5/p7/p8/p9 faster, p6 a tie). So the
+remaining LLVM losses are runtime-only and confined to p2/p3 (+ 1.08-1.28 on
+p4/p8/p9).
+
 **Gate:** `bench/regressions.sh` all fixtures pass (new `t_vectorize_fold`, and
 a `paddd`/`paddq` disasm assertion — neither appears with `RAKIT_NO_VECTORIZE=1`);
 `RAKIT_VEC_VERIFY=1` passes on the differential sweep; a standalone
@@ -82,6 +88,21 @@ so the disassembly and timing were unchanged.
 - p2/p3 remain std-bound (SipHash is non-generic and frozen in libstd, sort
   partition keeps `&mut PartitionState` in a slot, `core::fmt`+`alloc` are
   non-generic); p4/p9 are libcall- and bounds-check-bound at 1.08-1.10.
+
+**Diagnosed the #1 remaining lever (p2, NOT fixed — needs mem2reg):**
+`SipHasher13::write` (178 insns, leaf) and
+`partition_lomuto_branchless_cyclic` (127 insns, 66 `(%rsp)` refs) both keep
+their `&mut self` state **in memory** and reload/store it every round/iteration:
+`mov 0x38(%rdi),%r10` … `xor %r10,0x18(%rdi)` … `mov (%rdi),%rcx; add
+0x10(%rdi),%rcx; mov %rcx,(%rdi)`. LLVM's mem2reg/SROA promotes those fields to
+registers because the `&mut` pointer provably does not escape; rakit keeps them
+in memory because store_forward only promotes *private stack slots*, not fields
+of a pointer parameter. That is ~14 of p2's 21.7 ms hash and most of the sort
+partition. A safe fix is "promote loads of a leaf function's single written
+pointer param to SSA values, keep the stores" (stores kept so aliasing readers
+still see consistent memory), but it needs dominance-frontier PHI insertion —
+a real mem2reg pass, multi-session and correctness-critical. Do not attempt it
+as a quick patch.
 
 ## Session (2026-11-24, reduction probe 4) — the accumulator is not `hparams[1]`
 - Reading the matcher statically settles it: `match_reduction` assumed the
