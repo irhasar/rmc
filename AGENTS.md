@@ -1,3 +1,29 @@
+## Session (2026-11-24, lane factor 2 -> adaptive 6) — p8 1.33x -> 1.17x, p9 ~tied
+
+- **Landed (`c8ae4c7`)**: the LCG lane transform was pinned at `const F = 2`, which caps
+  the kernel at two independent multiply chains. Factor sweep on p8_minmax: 2 -> 20.8,
+  3 -> 22.5, 4 -> 21.4, 5 -> 22.0, **6 -> 19.4**, 8 -> 22.2 ms. The pass now takes the
+  largest **even** factor that divides the trip count (6, then 4, then 2); odd factors
+  stay out because `i | 1` is linear in the lane step only when each lane keeps a fixed
+  parity, which is what turns the forcing term into a constant add. `RAKIT_LANE_FACTOR`
+  caps the search (default 6).
+- **Only p8_minmax's binary changes** — p1/p2/p3/p4/p5/p6/p7/p9 compile byte-identically,
+  so their numbers cannot move. New fixture `bench/tests/t_lanes.rs` pins bounds
+  divisible by 6 / 4 / 2 only plus 1, 2, 5 (never wide), and agrees with LLVM and with
+  `RAKIT_NO_LANES=1`.
+- **Matrix after (`CREPS=3 RREPS=7`, 45 rows `ok`, `EXIT=0`)**: M/L runtime p1 **0.70**,
+  p2 2.56, p3 1.46, p4 1.28, p5 **0.11**, p6 **0.10**, p7 **0.81**, p8 **1.17**, p9 **1.03**.
+  Compile wall M <= L on eight of nine; size still 10-12% under LLVM everywhere.
+- **Knob sweep on the four losers found nothing else** (`RAKIT_NO_LANES`, `RAKIT_PARTIAL`
+  2/4/6, `RAKIT_UNROLL` 4/16): every variant is within noise of the default, and
+  `RAKIT_NO_LANES=1` costs p8 33% (28.7 vs 21.5 ms), confirming the transform is
+  load-bearing. Do not re-run that sweep.
+- **Remaining order of work:** p2 2.56x and p3 1.46x live in the Rakit-built std
+  (`slice::sort`/`hashbrown` spills, `core::fmt`+`alloc`); p4 1.28x is the integer
+  bits/fold loops (needs the vectorizer to take two loads + `xor` + u32 multiply, and a
+  load-free fill shape) plus ~5 ms of allocation/`memset`; p8 1.17x and p9 1.03x are now
+  within a few ms and are regalloc-bound.
+
 ## Session (2026-11-24, p4 phase-level diagnosis) — the dot loop was never the problem
 
 - **Corrects the earlier claim that p4's dot loop costs 10.8 ms of the gap.** Measuring a
