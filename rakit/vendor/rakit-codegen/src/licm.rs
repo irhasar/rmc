@@ -648,9 +648,13 @@ fn address_info(func: &Function) -> AddressInfo {
                 // analysis cannot see into. For a `try_call` this is its own
                 // argument list; its successors were handled above.
                 escapes_now(&kept, &mut escapes);
-                if op.can_store() {
+                if op.can_store() || op == Opcode::TryCall || op == Opcode::TryCallIndirect {
                     // An address written to memory can be read back later, so a
-                    // store whose provenance the analysis lost may reach it.
+                    // store whose provenance the analysis lost may reach it. An
+                    // unwind-capable call returns its values -- possibly a
+                    // pointer into one of its arguments -- through `TryCallRet`
+                    // block arguments, which this analysis does not follow, so
+                    // treat its arguments the same way.
                     escapes_now(&kept, &mut escapes_to_memory);
                 }
                 // A call may return one of its pointer arguments (or a pointer
