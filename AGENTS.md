@@ -6453,3 +6453,8 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   reduction whose post-loop jump forwards the induction result. `vectorize.rs`
   has no `#[cfg(test)]` module, so this needs a CLIF fixture harness (like the
   LICM unit tests) or a hand-built IR fixture — not yet written.
+- **Test harness for `vectorize.rs` started**: added `#[cfg(test)] mod tests`
+  with two `loop_value_escapes` unit tests (a body-defined value read outside the
+  region is reported; a value used only inside is not). `cargo test --lib
+  vectorize` -> 2 passed. Still to add: a matcher-level fixture asserting
+  `do_vectorize` declines a rotated reduction whose exit reads `acc2` directly.

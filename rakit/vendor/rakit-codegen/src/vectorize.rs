@@ -1913,3 +1913,67 @@ fn defined_outside(dfg: &DataFlowGraph, layout: &Layout, v: Value, h: Block, b: 
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build `entry -> header(i) -> body -> exit`, with `inner` defined in the
+    /// body. `exit` either reads `inner` directly (escape) or not.
+    fn loop_with_body_value(exit_reads_inner: bool) -> Function {
+        let mut func = Function::new();
+        let entry = func.dfg.make_block();
+        let header = func.dfg.make_block();
+        let body = func.dfg.make_block();
+        let exit = func.dfg.make_block();
+
+        let mut cur = FuncCursor::new(&mut func);
+        cur.insert_block(entry);
+        let zero = cur.ins().iconst(types::I64, 0);
+        cur.ins().jump(header, &[zero.into()]);
+
+        cur.insert_block(header);
+        let i = cur.func.dfg.append_block_param(header, types::I64);
+        let k = cur.ins().iconst(types::I64, 8);
+        let c = cur.ins().icmp(IntCC::UnsignedLessThan, i, k);
+        cur.ins().brif(c, body, &[], exit, &[]);
+
+        cur.insert_block(body);
+        let one = cur.ins().iconst(types::I64, 1);
+        let inner = cur.ins().iadd(i, one);
+        cur.ins().jump(header, &[inner.into()]);
+
+        cur.insert_block(exit);
+        if exit_reads_inner {
+            cur.ins().return_(&[inner]);
+        } else {
+            cur.ins().return_(&[]);
+        }
+        drop(cur);
+        func
+    }
+
+    /// A value defined inside the loop region and read from outside it must be
+    /// reported: the vector-only path would not define it.
+    #[test]
+    fn loop_value_escapes_reports_a_direct_outside_read() {
+        let func = loop_with_body_value(true);
+        let blocks: Vec<Block> = func.layout.blocks().collect();
+        // entry, header, body, exit in layout order.
+        assert!(
+            loop_value_escapes(&func, &blocks[1..3], &[]),
+            "a body-defined value read outside the loop must be reported"
+        );
+    }
+
+    /// The same value used only inside the region is not reported.
+    #[test]
+    fn loop_value_escapes_ignores_region_internal_uses() {
+        let func = loop_with_body_value(false);
+        let blocks: Vec<Block> = func.layout.blocks().collect();
+        assert!(
+            !loop_value_escapes(&func, &blocks[1..3], &[]),
+            "a value used only inside the loop must not be reported"
+        );
+    }
+}
