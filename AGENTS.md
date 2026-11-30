@@ -6421,3 +6421,11 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
 - regressions.sh: mnemonic checks lack function attribution.
 - Minor perf: `merge_blocks` param joins, `unroll::analyze` CFG rebuild,
   `licm::sret_slots` indirect-call operand indexing.
+
+### vectorize (a) done
+- Added `loop_value_escapes` (uses `dfg.inst_values`, so successor block args are
+  included) and applied it to both `match_reduction` (`{h} ∪ chain`) and
+  `match_reduction_rot` (`{h, b}`, allowing the exit's `acc2`). It replaces the
+  rot path's narrower `acc2`-only check that used `arguments()` and missed branch
+  args. Reject-only: cannot miscompile. Verified no over-rejection (usum emits
+  `paddd`, qsum `paddq`, fold still matches, 0 escapes rejections); difftest 14 OK.

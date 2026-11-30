@@ -686,6 +686,42 @@ struct RPlan {
     op: Opcode,
 }
 
+/// True if any instruction result defined inside `region` (other than those in
+/// `allowed`) is read in a block outside `region` — as a regular operand or a
+/// successor block argument. The vector-only reduction path does not define such
+/// values, so a read of one outside the loop would be undefined SSA.
+fn loop_value_escapes(func: &Function, region: &[Block], allowed: &[Value]) -> bool {
+    let dfg = &func.dfg;
+    let mut defs: Vec<Value> = Vec::new();
+    for &blk in region {
+        for inst in func.layout.block_insts(blk) {
+            for &r in dfg.inst_results(inst) {
+                let r = dfg.resolve_aliases(r);
+                if !allowed.contains(&r) {
+                    defs.push(r);
+                }
+            }
+        }
+    }
+    if defs.is_empty() {
+        return false;
+    }
+    for blk in func.layout.blocks() {
+        if region.contains(&blk) {
+            continue;
+        }
+        for inst in func.layout.block_insts(blk) {
+            for v in dfg.inst_values(inst) {
+                if defs.contains(&dfg.resolve_aliases(v)) {
+                    vdbg!("reduction: loop value {:?} escapes the loop", v);
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Matches `acc = init; for i in 0..n { acc = acc + a[i] }` for integer lanes
 /// (u32/i64). Float sums are excluded: the vector order would change rounding.
 fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
@@ -878,6 +914,15 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
         }
     }
     if acc_uses != 1 || l_uses != 1 || acc2_uses != 0 {
+        return None;
+    }
+    // The vector path re-enters `h` with (i, total) only; body results (`i2`,
+    // `acc2`, the load, ...) are undefined outside the loop on that path, so
+    // reject if any is read outside `{h} ∪ chain`.
+    let mut loop_region: Vec<Block> = Vec::with_capacity(chain.len() + 1);
+    loop_region.push(h);
+    loop_region.extend(chain.iter().copied());
+    if loop_value_escapes(func, &loop_region, &[]) {
         return None;
     }
 
@@ -1172,19 +1217,12 @@ fn match_reduction_rot(func: &Function, h: Block) -> Option<RPlanRot> {
         vdbg!("rot {:?}: uses acc={} load={} acc2={}", h, acc_uses, l_uses, acc2_uses);
         return None;
     }
-    // No other block may observe `acc2` (the exit param is its only channel and
-    // is replaced by the vector total).
-    for blk in func.layout.blocks() {
-        if blk == b {
-            continue;
-        }
-        for inst in func.layout.block_insts(blk) {
-            for &a in dfg.insts[inst].arguments(&dfg.value_lists) {
-                if dfg.resolve_aliases(a) == acc2r {
-                    return None;
-                }
-            }
-        }
+    // No loop-defined value may be read outside the loop except the accumulator
+    // that reaches the exit (its single block argument, replaced by the vector
+    // total). `i2` and any other body result are not defined on the vector-only
+    // path, so a read of one outside `{h, b}` would be undefined SSA.
+    if loop_value_escapes(func, &[h, b], &[acc2r]) {
+        return None;
     }
     // Preheader and its entry values.
     let ph = preds(func, h);
