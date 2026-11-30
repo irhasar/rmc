@@ -1,3 +1,36 @@
+## Session (2026-11-24, after close-out) — two more measured negatives, and why p4 is stuck
+
+Both experiments were built, measured, and reverted; the tree is byte-identical to
+`5d0ef3f` (`cmp` on p4's binary after the revert).
+
+1. **Memory-body clone unrolling** (`unroll_mem` tunable + `clone_allowed(allow_mem)`):
+   the clone path refused any body with a load or store, on the grounds that the backend
+   vectorizer owns those. That is wrong for bodies the vectorizer cannot match (p4's dot
+   loop: two loads and a float reduction, and `match_reduction` requires exactly one load
+   and an *integer* combine). Measured **no change at all** (p4 70.0 vs 69.9 ms, p9 flat)
+   because it never fires: `analyze` rejects the loop first.
+2. **Loop-local call-escape analysis in `licm.rs`** (see the close-out entry above):
+   neutral on p4/p9/p1, 5% worse on p8. Reverted.
+
+- **The reason p4's dot loop is untouchable, in one place.** The CLIF dump shows the body as
+  `block22 -> block23 -> block24` with two `brif.i8` bounds checks between the header and
+  the compute block, so:
+  * `unroll::analyze` needs a **single-block** body -> rejected (the debug prints
+    `REJECTED by analyze` and the clone path is never reached);
+  * `BoundsCheckPass` needs a **store-free** body, and the loop keeps a per-iteration
+    `movdqu %xmm0,0x3b0(%rsp)` (the `s` local, whose address escapes into `println!`), so
+    BCE rejects it too;
+  * the checks are exactly what makes the body multi-block.
+  So the unlock is a chain, not a pass: **sink the loop-exit-only store** (or stop
+  materialising `s` at all), then BCE fires and collapses the body to one block, then the
+  unroller can finally duplicate it. Each step is only measurable after the one before it.
+- Everything else that is cheap has now been measured and is in this file: LICM load
+  hoisting past calls, inliner budgets, `opt_level`, regalloc algorithm, block layout,
+  bounds-check branches, branchless `f64->u64`, body-duplicating unrolling on pure loops.
+  Do not re-run those. The open work is the store-sink chain above, a multi-block
+  unroller, x64 constant-pool support (for the `fabs` mask), and regalloc quality in
+  `rakit-codegen` (p8's lane loop, p2's partition).
+
 ## Session (2026-11-24, close-out) — final matrix, and one rejected LICM experiment
 
 - **Committed as `397b4a6`** (local, not pushed): dead-loop elimination, the xor/or +
