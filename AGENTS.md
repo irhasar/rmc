@@ -1,3 +1,42 @@
+## Session (2026-11-24, diagnostics) — where the last four gaps actually are
+Split each benchmark by section (temporary `/tmp` copies that self-time) and
+A/B'd the knobs. Every remaining gap is either frozen-std codegen or regalloc;
+no pass or tunable moves them.
+
+- **p3 (1.54x)** = fib 32.3 vs 29.3 ms (1.10x) + `format!` 14.7 vs 8.8 (1.67x).
+  The fmt part is `alloc::fmt::format`, `String::push_str` and
+  `core::fmt::num` — all **non-generic**, so they are frozen in the prebuilt
+  liballoc/libcore and no rakit pass can see them. Isolated: `push_str` of three
+  constant strs costs 2.6-3.4 ms per 200k in M vs **0.48 ms** in L (5-7x): L
+  inlines it, M keeps a call plus a `memcpy` call. Closing this needs a std
+  rebuild (blocked this session by the "no big build" constraint) or
+  cross-crate inlining.
+- **p2 (2.41x)** = hash insert 21.7 vs 8.6 ms (2.5x) + sort 12.4 vs 4.3 (3.0x);
+  collect and sum are close. Both are *generic*, so they are monomorphized into
+  the user crate and passes do apply: `RAKIT_NO_STORE_FWD=1` costs hash
+  41 -> 24 ms and sort 17 -> 12 ms, i.e. store forwarding is already worth 25%
+  here. What remains is regalloc: `partition_lomuto_branchless_cyclic` has
+  **909 `(%rsp)` refs** and 0 calls, LLVM's equivalent has none. Inliner knobs
+  are saturated (`INLINE_MAX` 128/256, `GROWTH` 150, alone and combined: all
+  within noise of the default).
+- **p8 (1.17x)**: the lane transform does fire (`[lane] MATCH ... C=... bound%4=0`)
+  and the loop is exactly at the `imul` latency limit, 3 cycles/iteration. The
+  lane body reloads each `lane_const[L]` from the stack per step (42 `(%rsp)`
+  refs, 7 imuls) because pressure is over 16 registers; F=2 has only 17 refs but
+  measures 25.3 ms vs 21.6 at F=6, so more lanes win despite the spills. Carrying
+  `f_L` as a loop param instead of recomputing `fbase + lane_const[L]` does not
+  change the pressure, so it is not the fix - a better register allocator is.
+- **p4 (1.11x)**: dot 4.5 vs 3.5 ms is the `addss` latency chain (both sides are
+  scalar; float sums may not be reassociated), bits 9.2 vs 8.6 is the vectorizer.
+- **Compile axis**: the first-party passes are only 1-6% of compile wall
+  (`passtime.sh`: p5 0.5 ms of 83, p4 6.2 ms of 107), so M's compile time is at
+  parity or better than L everywhere except p4, where the 16x float clone adds
+  codegen work (125 vs 110 ms). No pass is the compile bottleneck.
+- **Method**: `bench/measure.py --reps 5 --warmup 1 <binary>` for timings,
+  `RAKIT_VEC_DEBUG=1` for vectorizer decisions, `RAKIT_LANE_DEBUG=1` for the
+  lane matcher, and `objdump | awk` over a named symbol to count `(%rsp)` refs,
+  `imul` and `call` - `perf` is not available.
+
 ## Session (2026-11-24, third attempt) — LANDED: chain clone + "first accepted plan"
 - **The blocker was never the chain detection.** `analyze` returned only the
   *first* viable plan and `run` applied it once, so a loop that `apply` declined
