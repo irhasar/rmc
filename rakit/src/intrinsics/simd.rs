@@ -243,10 +243,13 @@ fn simd_try_vector_binop<'tcx>(
             if is_float || lane_bytes == 1 || !simd_shift_amount_is_uniform(fx, yv, lane_bytes) {
                 return false;
             }
+            // The shift instructions take a scalar count, so broadcast a uniform
+            // vector amount down to its lane 0 rather than passing the vector.
+            let amount = fx.bcx.ins().extractlane(yv, 0);
             match intrinsic {
-                sym::simd_shl => fx.bcx.ins().ishl(xv, yv),
-                _ if signed => fx.bcx.ins().sshr(xv, yv),
-                _ => fx.bcx.ins().ushr(xv, yv),
+                sym::simd_shl => fx.bcx.ins().ishl(xv, amount),
+                _ if signed => fx.bcx.ins().sshr(xv, amount),
+                _ => fx.bcx.ins().ushr(xv, amount),
             }
         }
         _ => return false,

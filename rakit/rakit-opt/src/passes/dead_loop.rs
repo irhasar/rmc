@@ -89,6 +89,12 @@ fn dead_loop(
         if blocks[exit_side].args(pool).count() != 0 || !func.dfg.block_params(exit).is_empty() {
             continue;
         }
+        // The header is removed as part of the region, so it must be
+        // side-effect-free too: its condition may write memory (e.g.
+        // `while { *out = 7; i < n } { .. }`), which must not be dropped.
+        if !is_pure(func, h) {
+            continue;
+        }
         // Region = everything reachable from the body without entering the exit.
         let mut region: BTreeSet<Block> = BTreeSet::new();
         region.insert(h);

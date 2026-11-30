@@ -69,15 +69,12 @@ fn forward_block(func: &mut ir::Function, block: ir::Block, entry: Facts) -> (Fa
         let opcode = func.dfg.insts[inst].opcode();
 
         // Loads and stores are handled explicitly; everything else that can
-        // write memory (or is opaque) invalidates every fact.
-        let is_load = matches!(
-            func.dfg.insts[inst],
-            InstructionData::Load { .. } | InstructionData::LoadNoOffset { .. }
-        );
-        let is_store = matches!(
-            func.dfg.insts[inst],
-            InstructionData::Store { .. } | InstructionData::StoreNoOffset { .. }
-        );
+        // write memory (or is opaque) invalidates every fact. Match the exact
+        // opcodes: `atomic_load`/`atomic_store` share the plain load/store
+        // *formats* but are sequentially consistent, so they must go through
+        // the clobber path rather than being forwarded as ordinary accesses.
+        let is_load = opcode == Opcode::Load;
+        let is_store = opcode == Opcode::Store;
 
         if !is_load && !is_store {
             if clobbers_memory(opcode) {

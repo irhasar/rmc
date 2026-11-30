@@ -563,7 +563,19 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
                 eprintln!("[bce] {:?}: VERIFY FAILED: {}", h, e);
                 let mut out = String::new();
                 let _ = rakit_codegen::write::write_function(&mut out, func);
-                std::fs::write("/tmp/bce_bad.rakit", &out).ok();
+                // Write to a private, per-process file created with O_EXCL so a
+                // predictable path in a shared temp dir cannot be redirected by
+                // another user's symlink (CWE-59). Best-effort, debug-only.
+                let path = std::env::temp_dir()
+                    .join(format!("bce_bad-{}.rakit", std::process::id()));
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    use std::io::Write;
+                    let _ = f.write_all(out.as_bytes());
+                }
             }
         }
     }

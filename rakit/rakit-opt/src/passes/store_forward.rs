@@ -841,9 +841,11 @@ fn record_store(
                 inside(base, off, ty) && inside(b, o, prev_ty)
             }
             // A store through a pointer with no stack-slot provenance is a heap
-            // store: it cannot reach a private stack slot (whose address never
-            // escapes), so a private slot fact survives it.
-            (None, Some(_)) if store_base_is_heap => true,
+            // store. It cannot reach a *private* stack slot (whose address never
+            // escapes), so a private slot fact survives it. A slot whose address
+            // escaped (e.g. passed to a call that may have published or returned
+            // it) can be aliased by such a pointer, so its fact must be dropped.
+            (None, Some(slot)) if store_base_is_heap && private.contains(slot) => true,
             _ => false,
         }
     });
