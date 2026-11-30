@@ -15,37 +15,21 @@ fn flag(name: &str) -> bool {
     std::env::var_os(name).is_some()
 }
 
-/// How rakit trades build time against runtime performance (`RAKIT_MODE`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// Maximize runtime performance: run the full Rakit pass pipeline and the
-    /// inliner. Build time is sacrificed where the two conflict.
-    Release,
-    /// Maximize build speed: skip the Rakit pass pipeline and the inliner
-    /// entirely. Runtime performance is sacrificed.
-    Debug,
+/// Whether the runtime-optimising pass pipeline and inliner should run. Set
+/// once by the codegen backend from `-C opt-level` (`opt-level=0` -> `false`,
+/// matching the standard "fastest build / debug" mode of rustc, LLVM and
+/// cg_clif). Defaults to `true` if the backend never sets it.
+static OPTIMIZE_FOR_RUNTIME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Record the decision derived from `-C opt-level`. Called once during ISA
+/// setup, before any function is compiled.
+pub fn set_optimize_for_runtime(optimize: bool) {
+    let _ = OPTIMIZE_FOR_RUNTIME.set(optimize);
 }
 
-/// The selected [`Mode`], from `RAKIT_MODE=release|debug` (default `release`).
-pub fn mode() -> Mode {
-    static V: OnceLock<Mode> = OnceLock::new();
-    *V.get_or_init(|| match var("RAKIT_MODE").as_deref() {
-        Some("debug") => Mode::Debug,
-        None | Some("release") | Some("") => Mode::Release,
-        Some(other) => {
-            eprintln!(
-                "warning: unknown RAKIT_MODE `{other}` (expected `release` or `debug`); using `release`"
-            );
-            Mode::Release
-        }
-    })
-}
-
-/// Whether the runtime-optimising pass pipeline and inliner should run, i.e.
-/// `mode() == Release`. `RAKIT_MODE=debug` turns this off for the fastest build.
+/// Whether the runtime-optimising pass pipeline and inliner should run.
 pub fn optimize_for_runtime() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| mode() == Mode::Release)
+    *OPTIMIZE_FOR_RUNTIME.get().unwrap_or(&true)
 }
 
 /// Whether the store-forwarding pass runs at all (`RAKIT_NO_STORE_FWD` off).

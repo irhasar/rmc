@@ -220,9 +220,9 @@ pub(crate) fn compile_fn(
     };
 
     let mut pipeline = rakit_opt::PassManager::new();
-    // `RAKIT_MODE=debug` skips the whole optimisation pipeline for the fastest
-    // possible build (runtime performance is sacrificed); the default `release`
-    // mode runs every pass.
+    // `-C opt-level=0` skips the whole optimisation pipeline for the fastest
+    // possible build (runtime performance is sacrificed); higher opt-levels
+    // run every pass.
     if crate::tunables::optimize_for_runtime() {
         pipeline
             .push(Box::new(rakit_opt::DeadLoopPass))
