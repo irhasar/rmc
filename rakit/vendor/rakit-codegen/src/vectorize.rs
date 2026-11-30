@@ -1977,3 +1977,74 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod rot_tests {
+    use super::*;
+
+    /// `entry -> h(i, acc) -> b -> brif(i2 != n) -> h / exit(x)`; the exit either
+    /// returns its own parameter `x` (legal) or reads `acc2` directly (illegal on
+    /// the vector-only path).
+    fn rotated_sum(exit_reads_acc2: bool) -> (Function, Block) {
+        let mut func = Function::new();
+        let entry = func.dfg.make_block();
+        let h = func.dfg.make_block();
+        let b = func.dfg.make_block();
+        let exit = func.dfg.make_block();
+        let slot =
+            func.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 64, 0));
+        let flags = MemFlagsData::new().with_notrap();
+
+        let mut cur = FuncCursor::new(&mut func);
+        cur.insert_block(entry);
+        let base = cur.ins().stack_addr(types::I64, slot, 0);
+        let n = cur.ins().iconst(types::I64, 8);
+        let z64 = cur.ins().iconst(types::I64, 0);
+        let z32 = cur.ins().iconst(types::I32, 0);
+        cur.ins().jump(h, &[z64.into(), z32.into()]);
+
+        cur.insert_block(h);
+        let i = cur.func.dfg.append_block_param(h, types::I64);
+        let acc = cur.func.dfg.append_block_param(h, types::I32);
+        cur.ins().jump(b, &[]);
+
+        cur.insert_block(b);
+        let sh = cur.ins().iconst(types::I64, 2);
+        let off = cur.ins().ishl(i, sh);
+        let addr = cur.ins().iadd(base, off);
+        let v = cur.ins().load(types::I32, flags, addr, crate::ir::immediates::Offset32::new(0));
+        let acc2 = cur.ins().iadd(acc, v);
+        let one = cur.ins().iconst(types::I64, 1);
+        let i2 = cur.ins().iadd(i, one);
+        let c = cur.ins().icmp(IntCC::NotEqual, i2, n);
+        cur.ins().brif(c, h, &[i2.into(), acc2.into()], exit, &[acc2.into()]);
+
+        cur.insert_block(exit);
+        let x = cur.func.dfg.append_block_param(exit, types::I32);
+        if exit_reads_acc2 {
+            cur.ins().return_(&[acc2]);
+        } else {
+            cur.ins().return_(&[x]);
+        }
+        drop(cur);
+        (func, h)
+    }
+
+    #[test]
+    fn rotated_reduction_is_matched() {
+        let (func, h) = rotated_sum(false);
+        assert!(
+            match_reduction_rot(&func, h).is_some(),
+            "the baseline rotated sum should match"
+        );
+    }
+
+    #[test]
+    fn rotated_reduction_with_direct_acc2_read_is_rejected() {
+        let (func, h) = rotated_sum(true);
+        assert!(
+            match_reduction_rot(&func, h).is_none(),
+            "a direct read of acc2 outside the loop must be rejected"
+        );
+    }
+}
