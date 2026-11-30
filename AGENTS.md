@@ -1,3 +1,38 @@
+## Session (2026-11-24, p4 measured in-process) — the dot loop IS the gap
+
+- **Per-loop timings inside the real program** (`Instant` around each loop, so nothing folds
+  away; `p4`'s exact shape, `n = 4M`, `--target <host> -C opt-level=3`):
+
+  | loop | M | L | gap |
+  |---|---|---|---|
+  | trig `sin`+`cos` | 40.0-41.0 | 36.7-37.0 | **+3.5** |
+  | dot | **14.2** | **3.56** | **+10.6** |
+  | bits | 9.3-10.5 | 9.0-9.3 | +0.5 |
+  | fold | 1.5-2.0 | 0.41 | +1.2 |
+
+  This supersedes both earlier guesses: the dot loop *is* the dominant item (an isolated
+  dot-only program hid it behind its fill loop), and the "~5 ms of allocation" does not
+  exist (`vec![0f32; 4M]` x3 measures 0.91 vs 0.83 ms — `alloc_zeroed` is `calloc`).
+- **Why the dot loop costs 12 cycles/element:** the accumulator round-trips through the
+  stack at the back edge. The CLIF is correct — `block6` carries `(i, acc)` and the body
+  ends with `jump block6(v411, v502)` — but the vcode shows
+  `movdqu %xmm0, +0x608(%rsp)` at the end of the body and
+  `movdqu +0x608(%rsp), %xmm0` at the top of the header, in *several* loops. That adds a
+  store plus a ~5-cycle store-forward to the 4-cycle `addss` chain: 14.2 ms vs LLVM's
+  3.56 ms, which sits exactly at the serial-chain latency bound. **This is a regalloc
+  decision (a loop-carried f32 block param spilled), not a missing pass** — hence
+  `RAKIT_BCE=1`, which removes all four bounds checks and four register shuffles from the
+  same loop, measures flat.
+- The `fabs` mask is also rebuilt inside the loop (`mov $0x7fffffff,%edx; movd %edx,%xmm2`),
+  the same class of problem as the `f64 -> u64` constants: materialized at `emit` time,
+  after LICM. Hoisting it is a candidate (it would also drop one GPR and one xmm of
+  pressure in the loop that spills the accumulator).
+- **Incidental finding:** the Rakit inliner ignores `#[inline(never)]` — `sum_loop` and
+  `sum_iter` marked `#[inline(never)]` disappear from the binary. Worth fixing before
+  trusting any hand-written perf experiment that relies on it.
+- Tree unchanged this round (diagnosis only); suite and regressions were green on
+  `00a9035`.
+
 ## Session (2026-11-24, lane factor 2 -> adaptive 6) — p8 1.33x -> 1.17x, p9 ~tied
 
 - **Landed (`c8ae4c7`)**: the LCG lane transform was pinned at `const F = 2`, which caps
