@@ -1,3 +1,29 @@
+## Session (2026-11-24, second attempt at the chain clone) — the dot loop is not enumerable
+
+- **Methodology trap that cost hours**: the `RAKIT_UNROLL_DEBUG=1` block dump is
+  printed at the top of `run`, but `merge_blocks`/`collapse_forwarders` run
+  *before* `analyze`, so the block numbers and shapes in the dump do **not**
+  describe what `analyze` sees. Always instrument inside `analyze` itself.
+- Rebuilt the chain clone (see the entry below) with the candidate search
+  rewritten as a forward walk from the header's "then" arm, following the "ok"
+  arm of each bounds-check `brif` and requiring the fail arm to leave the loop
+  (`leaves_loop`). It compiles and is sound, but it found **fewer** candidates
+  than the original jump-scan (4 vs 9 in p4t), so it was reverted.
+- **The dot loop is never enumerated at all**, in any variant, with
+  `MAX_CHAIN` 4 or 8 and with or without `RAKIT_BCE=1`. Instrumenting `analyze`
+  shows no `cand body` line and no back edge into a two-parameter header for it,
+  even though the pre-`analyze` dump shows `block34 ... fadd, fadd, jump ->
+  block6(params 2)`. Bottom-tested (`brif` back edge) loops exist in p4t but only
+  two, and neither is the dot loop. So the shape `analyze` sees for that loop is
+  still unknown; that is the next thing to establish, with a dump taken *inside*
+  `analyze`.
+- Confirmed again: cloning the trig loop costs 7% (40.4 -> 46.0 ms). Any future
+  clone path must reject chains containing `Opcode::Call`.
+- `MAX_CHAIN` must be at least 5 for the dot loop's shape: it has four bounds
+  checks (`a[i]`, `b[i]`, and two from the index arithmetic) between the header
+  and the compute block.
+- Everything reverted; tree clean, `bench/regressions.sh` rc=0.
+
 ## Session (2026-11-24, chain clone unroller) — built, works, but not on the loop that needs it
 
 - **Implemented** a multi-block ("chain") clone unroller: `Plan.chain: Vec<Block>`
