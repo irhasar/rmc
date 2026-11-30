@@ -1,3 +1,30 @@
+## Session (2026-11-24, third attempt) — LANDED: chain clone + "first accepted plan"
+- **The blocker was never the chain detection.** `analyze` returned only the
+  *first* viable plan and `run` applied it once, so a loop that `apply` declined
+  ended the pass. In p4t's `main` the trig loop (call-bound) came first, so the
+  dot loop was **never considered**. Fix: `analyze` now returns `Vec<Plan>` and
+  `run` applies the first plan that succeeds (`all(|plan| !apply(..))`), keeping
+  the one-transform-per-function contract.
+- **Chain clone landed** (`Plan.chain`, `MAX_CHAIN = 8`, `CLONE_MAX_INSTS = 64`,
+  shared value map + per-copy block remap in `clone_body`). A bounds check splits
+  the body, so the dot loop is `header -> 29 -> 31 -> 32 -> 33 -> 34 -> header`;
+  the old walk required `chain.len() < 4` and the then-arm to be the body itself.
+- **`clone_allowed` rules** (both learned the hard way):
+  - never clone a body containing `Call`/`CallIndirect` — trig measures
+    40.4 -> 46.0 ms when cloned (calls dominate, copies only add cost);
+  - a memory body may be cloned **only for a float reduction**, i.e. the back
+    edge feeds a float header parameter from an `fadd`/`fsub`/`fmul`/`fdiv`
+    computed in the chain. A float *parameter* alone is not enough: p4t's bits
+    loop threads an `f32` load through its header, and cloning it killed the
+    vectorizer (9.5 -> 14.5 ms).
+- **Result**: p4t dot 14.2 -> 6.3 ms (`mulss` 1 -> 4), p4_simd 73 -> 65 ms
+  (LLVM 57, ratio 1.28 -> 1.14). A/B on all 9 programs (`allaxes`, RREPS=5) shows
+  no other change outside noise.
+- **Verification**: `./y.sh test --sysroot rakit` -> 65 suites, EXIT=0;
+  `bench/regressions.sh` -> all fixtures passed; `rakit-codegen` 211 tests.
+- Debugging note: `RAKIT_VEC_DEBUG=1` prints `MATCHED h=...` per vectorized loop,
+  which is the fastest way to see whether a pass change cost a vectorization.
+
 ## Session (2026-11-24, second attempt at the chain clone) — the dot loop is not enumerable
 
 - **Methodology trap that cost hours**: the `RAKIT_UNROLL_DEBUG=1` block dump is

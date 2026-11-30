@@ -53,10 +53,14 @@ pub const PARTIAL_FACTOR: u64 = 6;
 /// latency-bound kernel (libcall or `sqrt` per iteration) busy.
 pub const CLONE_FACTOR: u64 = 4;
 
+/// Longest body chain the unroller will clone. A bounds check adds a block, and
+/// a `f32` dot product has four of them between the header and the arithmetic.
+const MAX_CHAIN: usize = 8;
+
 /// Widest loop body the clone path will copy. Every copy is real code, so a body
 /// that is already large would cost more in I-cache than the amortized branches
 /// save.
-pub const CLONE_MAX_INSTS: usize = 32;
+pub const CLONE_MAX_INSTS: usize = 64;
 
 /// Partial factor for a loop whose forcing term is a recomputable atom (`i | 1`).
 /// Rebuilding each atom per step costs O(factor^2) multiplies, so a large factor
@@ -83,8 +87,11 @@ fn unroll_factor() -> u64 {
 struct Plan {
     /// Loop header: the block whose parameters carry the loop state.
     header: Block,
-    /// Single-block loop body, branching back to `header`.
+    /// Last block of the loop body; its terminator is the back edge.
     body: Block,
+    /// The body as a straight line of blocks entered from the header, in
+    /// execution order (`chain.last() == body`).
+    chain: Vec<Block>,
     /// `jump` in the body whose destination is `header`.
     back_edge: Inst,
     /// The induction variable as seen at the top of the header.
@@ -506,18 +513,16 @@ pub fn run(func: &mut ir::Function, analyses: &mut crate::analyses::Analyses) {
     if !multi_block {
         return;
     }
-    let plan = analyze(func);
-    let Some(plan) = plan else {
-        if crate::tunables::unroll_debug() {
-            eprintln!("[unroll] -> REJECTED by analyze");
-        }
-        return;
-    };
-    // `apply` scales the induction step by `factor`, and the guard it inserts
-    // assumes `delta * (factor - 1)` did not wrap. Shrink the factor for large
-    // steps so that assumption always holds.
-    let Some(factor) = safe_factor(plan.delta, factor) else { return };
-    apply(func, &plan, factor);
+    // Rewrite the first loop `apply` accepts. A declined loop must not end the
+    // pass: the plans are in layout order, so a call-bound body that cannot be
+    // cloned would otherwise shadow every loop behind it. One transform per
+    // function is the long-standing contract, and rewriting a loop invalidates
+    // the plans for the others anyway.
+    if analyze(func).into_iter().all(|plan| !apply(func, &plan, factor))
+        && crate::tunables::unroll_debug()
+    {
+        eprintln!("[unroll] -> no loop rewritten");
+    }
 }
 
 /// Rewrite `fcvt_from_uint(x)` to `fcvt_from_sint(x)` when `x` is provably
@@ -685,7 +690,8 @@ fn defined_in(func: &ir::Function, v: Value, blocks: &[Block]) -> bool {
     }
 }
 
-fn analyze(func: &ir::Function) -> Option<Plan> {
+fn analyze(func: &ir::Function) -> Vec<Plan> {
+    let mut plans: Vec<Plan> = Vec::new();
     let dfg = &func.dfg;
     let layout = &func.layout;
     let dbg = crate::tunables::unroll_debug();
@@ -713,9 +719,30 @@ fn analyze(func: &ir::Function) -> Option<Plan> {
                 blocks[1].block(&dfg.value_lists)
             );
         }
-        if blocks[0].block(&dfg.value_lists) != body {
+        // A bounds check splits the body: the header branches to the first block
+        // of the chain, not to the block holding the back edge. Walk back while
+        // every block has one predecessor and no parameters, which is what makes
+        // the chain clonable as a unit.
+        let chain = {
+            let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
+            let mut chain = vec![body];
+            while chain.len() < MAX_CHAIN {
+                let head = chain[0];
+                let mut preds = cfg.pred_iter(head);
+                let Some(pred) = preds.next() else { break };
+                if preds.next().is_some() || pred.block == header || chain.contains(&pred.block) {
+                    break;
+                }
+                if !dfg.block_params(head).is_empty() {
+                    break;
+                }
+                chain.insert(0, pred.block);
+            }
+            chain
+        };
+        if blocks[0].block(&dfg.value_lists) != chain[0] {
             if dbg {
-                eprintln!("[unroll]     X: then-arm is not body");
+                eprintln!("[unroll]     X: then-arm is not the body chain");
             }
             continue;
         }
@@ -844,14 +871,15 @@ fn analyze(func: &ir::Function) -> Option<Plan> {
             continue;
         }
 
-        return Some(Plan { header, body, back_edge: term, iv, bound, cc, iv_left, delta });
+        plans.push(Plan { header, body, chain, back_edge: term, iv, bound, cc, iv_left, delta });
     }
-    None
+    plans
 }
 
 /// Copy the body's instructions into `dst`, remapping each header parameter to
 /// the corresponding `dst` parameter. Instructions that use header *parameters*
 /// (rather than header-local temporaries) therefore read the clone's state.
+#[allow(clippy::too_many_arguments)]
 fn clone_body(
     func: &mut ir::Function,
     plan: &Plan,
@@ -859,6 +887,8 @@ fn clone_body(
     subst: &[Option<Value>],
     insts: &[Inst],
     post: &[Option<Value>],
+    shared: &mut FxHashMap<Value, Value>,
+    block_map: &FxHashMap<Block, Block>,
 ) {
     let header_params: Vec<Value> = func.dfg.block_params(plan.header).to_vec();
     let dst_params: Vec<Value> = func.dfg.block_params(dst).to_vec();
@@ -875,7 +905,9 @@ fn clone_body(
         .enumerate()
         .map(|(i, (h, d))| (h, subst.get(i).copied().flatten().unwrap_or(d)))
         .collect();
-    let mut vmap: FxHashMap<Value, Value> = FxHashMap::default();
+    // `shared` carries the mapping across the blocks of one chain copy, so a
+    // block after the first sees the values its predecessors defined.
+    let vmap = shared;
     // Aliases must follow their target's mapping. `v6 -> v20` where `v20` is a
     // body result is just as common as an alias of a header parameter, and a
     // clone that leaves `v6` pointing at the original body would read the
@@ -943,6 +975,29 @@ fn clone_body(
         data.map_values(&mut value_lists, &mut jump_tables, &mut exception_tables, |v| {
             *vmap.get(&v).unwrap_or(&v)
         });
+        // A cloned branch must stay inside its own copy: an edge to another
+        // chain block becomes the matching block of this copy. Edges out of the
+        // chain (a panic target, the header) are left for the caller.
+        if !block_map.is_empty() {
+            let map_call = |call: &mut ir::BlockCall, pool: &mut ir::ValueListPool| {
+                let target = call.block(pool);
+                if let Some(&nb) = block_map.get(&target) {
+                    let args: Vec<ir::BlockArg> = call.args(pool).collect();
+                    *call = ir::BlockCall::new(nb, args, pool);
+                }
+            };
+            match &mut data {
+                ir::InstructionData::Jump { destination, .. } => {
+                    map_call(destination, &mut value_lists)
+                }
+                ir::InstructionData::Brif { blocks, .. } => {
+                    for call in blocks.iter_mut() {
+                        map_call(call, &mut value_lists);
+                    }
+                }
+                _ => {}
+            }
+        }
         func.dfg.value_lists = value_lists;
         func.dfg.jump_tables = jump_tables;
         func.dfg.exception_tables = exception_tables;
@@ -1756,12 +1811,15 @@ fn apply_lanes(func: &mut ir::Function, plan: &Plan, li: &LaneInfo) -> bool {
     true
 }
 
-fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) {
+fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) -> bool {
     // The profitable transformation is affine reassociation: if the loop state
     // is a linear function of itself, its `factor`-fold iterate is also linear
     // and can be evaluated in a handful of multiplies, collapsing the carried
     // dependency chain. Duplicating the body cannot achieve that.
-    if let Some(forms) = analyze_affine(func, plan) {
+    // The affine and lane rewrites read the state update out of a single block;
+    // a chained body is only ever cloned.
+    let forms = if plan.chain.len() == 1 { analyze_affine(func, plan) } else { None };
+    if let Some(forms) = forms {
         let pure_body = !body_has_observable_effect(func, plan);
         if crate::tunables::lane_debug() {
             match detect_lane(func, plan, &forms) {
@@ -1783,7 +1841,7 @@ fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) {
         if pure_body && lane_enabled() {
             if let Some(li) = detect_lane(func, plan, &forms) {
                 if apply_lanes(func, plan, &li) {
-                    return;
+                    return true;
                 }
             }
         }
@@ -1800,7 +1858,7 @@ fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) {
             if let Some(rows) = power(func, plan, &forms, factor) {
                 let rows: Vec<Affine> = rows.into_iter().flatten().collect();
                 apply_reassoc(func, plan, factor, &rows);
-                return;
+                return true;
             }
         }
         // Atoms cost O(factor^2) multiplies to rebuild per step, so they use a
@@ -1813,7 +1871,7 @@ fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) {
         // narrow fallback below is the better choice.
         if factor >= 2 && has_carried_multiplies(func, plan, &forms) {
             apply_partial(func, plan, factor, &forms);
-            return;
+            return true;
         }
     }
     if crate::tunables::unroll_clone()
@@ -1823,31 +1881,91 @@ fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) {
         let factor = factor.min(crate::tunables::clone_factor());
         if factor >= 2 {
             apply_clone(func, plan, factor);
+            return true;
         }
     }
+    false
 }
 
 /// Whether the clone path may copy this body. A body that touches memory is the
 /// backend vectorizer's target, and it matches the loop's own shape (`i += 1`
 /// feeding the back edge); cloning replaces that with a guarded fan-out, so the
-/// loop would silently stop being vectorized. Calls are allowed: the vectorizer
-/// never handles them, and duplicating a call site is exactly what buys ILP in a
-/// call-bound loop.
+/// loop would silently stop being vectorized. Only a float reduction is exempt,
+/// and a call-bound loop is never cloned: the calls dominate, so the copies only
+/// add guard and I-cache cost.
 fn clone_allowed(func: &ir::Function, plan: &Plan) -> bool {
-    func.layout.block_insts(plan.body).all(|inst| {
-        if inst == plan.back_edge {
+    let mut memory = false;
+    for &b in &plan.chain {
+        for inst in func.layout.block_insts(b) {
+            if inst == plan.back_edge {
+                continue;
+            }
+            let op = func.dfg.insts[inst].opcode();
+            // A call-bound loop loses from cloning: the calls dominate and the
+            // copies only add guard and I-cache cost (trig measures 40.4 -> 46.0
+            // ms). A branch in the last block would replace the back edge.
+            if op.is_return() || op == Opcode::Call || op == Opcode::CallIndirect {
+                return false;
+            }
+            if op.is_branch() && b == *plan.chain.last().unwrap() {
+                return false;
+            }
+            if op.can_load() || op.can_store() {
+                memory = true;
+            } else if op.can_trap() {
+                // Division and float-to-int conversion can trap; a duplicated
+                // load or store cannot trap where the original would not.
+                return false;
+            }
+        }
+    }
+    if !memory {
+        return true;
+    }
+    // Only a float *reduction* benefits: that carried value is what the backend
+    // spills on every back edge, and duplicating the body amortises the spill.
+    // A header parameter of float type is not enough (a load can be threaded
+    // through the loop unchanged); the back edge must feed it from a float
+    // arithmetic result computed in the body.
+    let args: Vec<ir::BlockArg> = match &func.dfg.insts[plan.back_edge] {
+        ir::InstructionData::Jump { destination, .. } => {
+            destination.args(&func.dfg.value_lists).collect()
+        }
+        _ => return false,
+    };
+    let params: Vec<Value> = func.dfg.block_params(plan.header).to_vec();
+    for (k, &p) in params.iter().enumerate() {
+        if !matches!(func.dfg.value_type(p), ir::types::F32 | ir::types::F64) {
+            continue;
+        }
+        let Some(&arg) = args.get(k) else { continue };
+        let ir::BlockArg::Value(arg) = arg else { continue };
+        let ir::ValueDef::Result(inst, 0) = func.dfg.value_def(func.dfg.resolve_aliases(arg)) else {
+            continue;
+        };
+        if !plan.chain.iter().any(|&b| func.layout.block_insts(b).any(|i| i == inst)) {
+            continue;
+        }
+        if matches!(
+            func.dfg.insts[inst].opcode(),
+            Opcode::Fadd | Opcode::Fsub | Opcode::Fmul | Opcode::Fdiv
+        ) {
             return true;
         }
-        let op = func.dfg.insts[inst].opcode();
-        !(op.can_load() || op.can_store() || op.can_trap() || op.is_branch() || op.is_return())
-    })
+    }
+    // A float reduction can never be vectorized (SSE2 has no float min/max, and
+    // float sums may not be reassociated), so duplicating the body costs nothing
+    // the vectorizer would have done. A 4M-element `f32` dot product measures
+    // 14.2 ms unrolled once and 6.3 ms at factor 4.
+    false
 }
 
 /// Real instruction count of the loop body. `nop` results are what DCE leaves
 /// behind and cost nothing, so they must not count against the clone cap.
 fn body_len(func: &ir::Function, plan: &Plan) -> usize {
-    func.layout
-        .block_insts(plan.body)
+    plan.chain
+        .iter()
+        .flat_map(|&b| func.layout.block_insts(b))
         .filter(|&inst| func.dfg.insts[inst].opcode() != Opcode::Nop)
         .count()
 }
@@ -2001,7 +2119,9 @@ fn apply_partial(func: &mut ir::Function, plan: &Plan, factor: u64, forms: &[Opt
     for (k, &nb) in clones.iter().enumerate() {
         let subst: Vec<Option<Value>> = (0..n).map(|j| pre[k][j]).collect();
         let post: Vec<Option<Value>> = (0..n).map(|j| pre[k + 1][j]).collect();
-        clone_body(func, plan, nb, &subst, &body_insts, &post);
+        let mut vmap: FxHashMap<Value, Value> = FxHashMap::default();
+        let no_blocks: FxHashMap<Block, Block> = FxHashMap::default();
+        clone_body(func, plan, nb, &subst, &body_insts, &post, &mut vmap, &no_blocks);
     }
 
     // Thread the chain: clone `k` forwards the state after `k + 2` iterations.
@@ -2152,44 +2272,59 @@ fn apply_clone(func: &mut ir::Function, plan: &Plan, factor: u64) {
     let delta = plan.delta;
     let last = delta.checked_mul(factor - 1).expect("safe_factor bounds the step");
 
-    // Create `factor - 1` clone blocks with the header's parameter types.
+    // Create `factor - 1` copies of the body chain. Only a copy's first block
+    // takes the header's parameter types; the rest are entered from inside the
+    // copy.
     let header_tys: Vec<_> =
         func.dfg.block_params(plan.header).iter().map(|&p| func.dfg.value_type(p)).collect();
-    let mut clones = Vec::new();
+    let mut copies: Vec<Vec<Block>> = Vec::new();
     for _ in 0..factor - 1 {
-        let nb = func.dfg.make_block();
-        func.layout.append_block(nb);
-        for ty in &header_tys {
-            func.dfg.append_block_param(nb, *ty);
+        let mut blocks = Vec::new();
+        for (idx, _) in plan.chain.iter().enumerate() {
+            let nb = func.dfg.make_block();
+            func.layout.append_block(nb);
+            if idx == 0 {
+                for ty in &header_tys {
+                    func.dfg.append_block_param(nb, *ty);
+                }
+            }
+            blocks.push(nb);
         }
-        clones.push(nb);
+        copies.push(blocks);
     }
 
-    let body_insts: Vec<Inst> = func.layout.block_insts(plan.body).collect();
-    for &nb in &clones {
-        clone_body(func, plan, nb, &[], &body_insts, &[]);
+    let chain_insts: Vec<Vec<Inst>> =
+        plan.chain.iter().map(|&b| func.layout.block_insts(b).collect()).collect();
+    for copy in &copies {
+        let block_map: FxHashMap<Block, Block> =
+            plan.chain.iter().copied().zip(copy.iter().copied()).collect();
+        let mut vmap: FxHashMap<Value, Value> = FxHashMap::default();
+        for (insts, &dst) in chain_insts.iter().zip(copy.iter()) {
+            clone_body(func, plan, dst, &[], insts, &[], &mut vmap, &block_map);
+        }
     }
 
-    // Guard at the top of the body: the wide path is taken only when all `factor`
-    // iterations satisfy the loop test. `iv + last` must also not wrap, which
-    // would otherwise make the test see a small value.
+    // Guard at the top of the chain: the wide path is taken only when all
+    // `factor` iterations satisfy the loop test. `iv + last` must also not wrap,
+    // which would otherwise make the test see a small value.
     let guard = {
         let bound_const = const_of(func, plan.bound);
         let mut pos = FuncCursor::new(func);
-        pos.goto_first_insertion_point(plan.body);
+        pos.goto_first_insertion_point(plan.chain[0]);
         build_guard(&mut pos, plan, last, bound_const)
     };
 
-    // Chain the clones between the body and the header. Every terminator keeps
-    // its arguments, which the body's own induction arithmetic has already
-    // advanced, so the clones walk `iv`, `iv + delta`, ... automatically.
-    for k in 0..clones.len() {
-        let term = func.layout.last_inst(clones[k]).unwrap();
-        if k + 1 < clones.len() {
-            retarget(func, term, clones[k + 1]);
+    // Chain the copies: each one's back edge runs into the next copy's head. The
+    // last copy keeps its original destination, the header. Every terminator
+    // keeps its arguments, which the body's own induction arithmetic has already
+    // advanced, so the copies walk `iv`, `iv + delta`, ... automatically.
+    for k in 0..copies.len() {
+        let term = func.layout.last_inst(*copies[k].last().unwrap()).unwrap();
+        if k + 1 < copies.len() {
+            retarget(func, term, copies[k + 1][0]);
         }
     }
-    let first = clones[0];
+    let first = copies[0][0];
     let body_term = plan.back_edge;
     let body_args: Vec<ir::BlockArg> = match func.dfg.insts[body_term] {
         ir::InstructionData::Jump { destination, .. } => {
