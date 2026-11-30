@@ -1,0 +1,1 @@
+fn main(){ let mut arr=[0u64;8]; for i in 0..8 { arr[i]=i as u64+1; } let (a,b)=arr.split_at_mut(4); for i in 0..4 { a[i]=a[i].wrapping_add(b[3-i]); b[i]=b[i]^a[i]; } let mut h=0u64; for &x in arr.iter(){h=h.wrapping_mul(7).wrapping_add(x);} println!("{:?} {}",arr,h); }

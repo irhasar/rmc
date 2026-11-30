@@ -1,0 +1,1 @@
+fn main(){ let mut v:Vec<u64>=Vec::new(); for i in 0..1000u64 { v.push(i.wrapping_mul(2654435761)); if i%3==0 { let s=v.len() as u64; v.push(s); } } let mut h=0u64; for &x in &v { h=h.wrapping_mul(31).wrapping_add(x); } println!("{} {} {}",v.len(),h,v.capacity()); }
