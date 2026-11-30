@@ -6583,3 +6583,38 @@ then after the block emit `bind_label(lbl)` + `put_data(&c.to_le_bytes())`.
 in `isa/x64/inst/mod.rs`, emit it in `emit.rs` (mem64 rip-relative operand +
 pool entry), and add a `lower.isle` rule turning `(iadd x (u64_from_iconst c))`
 with a non-i32 `c` into it. Then A/B p8 (full std rebuild both sides).
+### x64 constant pool: implementation spec (all APIs discovered, NOT implemented)
+Every step below was verified against the tree; no code was landed because the
+pool must be emitted **out of line** (inline, like the jump table, would fall
+through into the constant bytes), which needs an accumulation mechanism, not a
+one-line emit arm.
+
+**Assembler API (generated from `rakit-assembler-x64-meta`, so grep the
+generated file, not `src/`):**
+- constructors: `asm::inst::addq_rm::new(dst_gpr, src)`; the source accepts an
+  `args::Amode` (there is an `Into<asm::Amode>` impl) - see
+  `emit.rs:1412` `asm::inst::movq_rm::new(*dst, riprel)`.
+- `asm::Amode::RipRelative { target: asm::DeferredTarget::None }` emits a zero
+  displacement that must be patched (`emit.rs:1412-1418` does it with
+  `sink.add_reloc_at_offset(cur - 4, Reloc::X86GOTPCRel4, name, -4)`).
+- for a **local** label prefer `args::Amode::rip_relative(label)` +
+  `sink.bind_label` (the jump-table path, `emit.rs:726-752`).
+
+**Places a new `Inst` variant must touch (3 files, from `JmpTableSeq`):**
+1. `isa/x64/inst.isle` - declaration, e.g.
+   `(AluConst64 (size OperandSize) (dst WritableGpr) (src Gpr) (c i64))`.
+2. `isa/x64/inst/emit.rs` - the emit arm.
+3. `isa/x64/inst/mod.rs` - `is_available` (add to the `true` arm),
+   `pretty_print`, `get_regs` (`reg_use(src)`, `reg_def(dst)`);
+   `classify` needs nothing (falls into `_ => MachTerminator::None`).
+   Also `inst_size_test` asserts `size_of::<Inst>() == 48` - a `WritableGpr` +
+   `i64` payload fits, but re-check.
+4. `isa/x64/lower.isle` - a rule turning `(iadd x (u64_from_iconst c))` with a
+   non-i32 `c` into it (that is what makes it fire).
+
+**Out-of-line pool (the missing piece):** add `pending_consts: Vec<u64>` to
+`EmitState`; the emit arm pushes `c`, emits `addq mem64(%rip), %dst` with a
+placeholder displacement and records its offset; after the last block in
+`machinst/compile.rs` bind one label per constant, `put_data(&c.to_le_bytes())`
+(8-byte aligned) and patch the displacements. That is the design decision to
+make first; do not emit the data inline.
