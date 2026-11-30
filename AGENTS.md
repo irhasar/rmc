@@ -142,6 +142,32 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, store_forward follows block parameters) — LANDED, p2 -3%
+- **The blocker**: `analyze` marked *every* slot whose address reached a branch
+  argument as escaping (added earlier to fix a real miscompile), and
+  `for_each_provenance_slot` did not follow `ValueDef::Param` at all. Rakit
+  threads live addresses through block parameters, so the four-word Sip state
+  looked like it escaped and none of its 80 loads / 70 stores were forwarded.
+- **Fix**: `param_addr(block, index)` answers the unique `(slot, offset)` every
+  incoming argument resolves to, ignoring the parameter itself (the loop back
+  edge), memoised per function in a thread-local and cleared in `run_body`.
+  `const_addr` now resolves a `Param` through it, so `mem_key` keys accesses
+  through a phi against the slot. The branch-argument escape rule is relaxed to
+  "escaping only when the parameter names no single slot", and
+  `for_each_provenance_slot` unions every incoming argument in that case so a
+  parameter reaching a call is still seen as escaping.
+- **Miscompile found and fixed during the work**: the first version made
+  `for_each_provenance_slot` return `false` for an unresolvable parameter, which
+  skipped whole functions and flipped a `regressions.sh` fixture
+  (`true true true true` instead of `false ...`). The union fallback replaced
+  it; two `rakit-opt` unit tests that failed on the same version pass again.
+- **Measured**: SipHash micro (200k u64 x 20) **44.1 -> 19.1 ms (2.3x)** with
+  identical output; `p2_mem` **41 -> 39.8 ms**; p1/p3/p9 unchanged.
+- **Gates**: `rakit-opt` tests 11/11; `regressions.sh` pass; `allaxes` 45/45
+  `ok`; `./y.sh test --sysroot rakit` **65 suites, 0 failed**.
+- **Next**: the remaining p2 gap is the `partition` loop (regalloc) and the
+  pointer-loaded-from-slot provenance (`v122 = load ...; load v122+8`), which
+  this change does not reach.
 ## Session (2026-11-24, two more call-path negatives)
 - **Direct call for a constant function value** (`abi/mod.rs`, the `None`
   arm of the call-target match): rewriting `func_addr` + `call_indirect` into
