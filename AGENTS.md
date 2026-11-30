@@ -6463,3 +6463,10 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   the same shape whose `exit` reads `acc2` directly that must be rejected. The
   baseline proves the fixture is matchable, so the rejection is not vacuous.
   `cargo test --lib vectorize` -> 4 passed.
+- **unroll clone header guard**: `clone_allowed` now rejects cloning unless the
+  loop header (bar its terminator) is side-effect free and defines nothing the
+  body chain reads. The header is not cloned, so a body operand resolving to a
+  header-local temporary would read the first iteration's value, and a
+  side-effecting header instruction would run only once. Verified: difftest 14 OK,
+  `regressions.sh` all fixtures pass, `t_unroll_clone` still clones (17 vs 2
+  `sqrtsd` with `RAKIT_NO_UNROLL_CLONE`).

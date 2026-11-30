@@ -1939,6 +1939,41 @@ fn float_reduction(func: &ir::Function, plan: &Plan) -> bool {
 /// and a call-bound loop is never cloned: the calls dominate, so the copies only
 /// add guard and I-cache cost.
 fn clone_allowed(func: &ir::Function, plan: &Plan) -> bool {
+    // The header is not cloned: each copy is entered from the previous copy's
+    // back edge, not by re-running the header. A body operand that resolves to a
+    // header-local temporary would therefore keep reading the first iteration's
+    // value, and a side-effecting header instruction would run only once. Require
+    // the header (bar its terminator) to be side-effect free and to define
+    // nothing the body chain reads.
+    let hterm = func.layout.last_inst(plan.header);
+    for inst in func.layout.block_insts(plan.header) {
+        if Some(inst) == hterm {
+            continue;
+        }
+        let op = func.dfg.insts[inst].opcode();
+        if op.is_call()
+            || op.can_store()
+            || op.can_load()
+            || op.can_trap()
+            || op.other_side_effects()
+        {
+            return false;
+        }
+    }
+    for &blk in &plan.chain {
+        for inst in func.layout.block_insts(blk) {
+            for v in func.dfg.inst_values(inst) {
+                if let ir::ValueDef::Result(def_inst, _) =
+                    func.dfg.value_def(func.dfg.resolve_aliases(v))
+                {
+                    if func.layout.inst_block(def_inst) == Some(plan.header) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
     let mut memory = false;
     for &b in &plan.chain {
         for inst in func.layout.block_insts(b) {
