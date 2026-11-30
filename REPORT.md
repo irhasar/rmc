@@ -3427,3 +3427,37 @@ p4: loop trig `sincosf` (41 vs 38, terikat libcall) dan loop `dot`
 
 Rakit unggul jauh di p1/p5/p6/p7 dan seimbang di p9; sisa gap p2/p3/p8 adalah
 kualitas codegen std (sort/hash, `core::fmt`, spill regalloc lane), bukan pass.
+
+### 33.6 Lane transform: pilih F=4, bukan F=6 (p8 1,42→1,28)
+
+Transformasi lane LCG (`apply_lanes` di `rakit-opt/src/passes/unroll.rs`)
+sebelumnya memilih faktor genap terbesar yang membagi trip count (`[6,4,2]`).
+Dengan `F` lane ditambah `fb`/`iv`/`mn`/`acur` dan `F+1` konstanta 64-bit,
+F=6 melebihi 16 register GP sehingga **setiap lane di-spill tiap iterasi**:
+terukur 38 referensi `(%rsp)` di loop p8 pada F=6 vs **23** pada F=4. A/B
+interleaved 14 putaran (min): **F=6 24,2 ms, F=4 22,7 ms, F=2 23,4 ms**
+(LLVM 17,9). Urutan pemilihan kini `[4,6,2]` (dibatasi `RAKIT_LANE_FACTOR`),
+jadi bound yang habis dibagi 4 memakai F=4. p8_minmax **1,42 → 1,28**.
+
+Menaikkan `C^F` ke prologue (agar jadi register, bukan operan memori `imul`)
+dicoba dan **dibatalkan**: egraph/ISel tetap me-rematerialisasi konstanta itu
+menjadi `imul [mem]`, disassembly dan waktu tidak berubah.
+
+### 33.7 Matriks akhir p-suite (L vs M)
+
+| prog | L wall | M wall | M/L |
+|---|---|---|---|
+| p1_arith | 81,6 | 56,3 | **0,69** |
+| p2_mem | 15,9 | 40,6 | 2,65 |
+| p3_calls | 37,0 | 49,4 | 1,34 |
+| p4_simd | 55,6 | 60,1 | **1,08** |
+| p5_inline | 57,5 | 6,4 | **0,11** |
+| p6_scalar | 57,5 | 6,4 | **0,11** |
+| p7_branchy | 43,4 | 35,0 | **0,82** |
+| p8_minmax | 17,8 | 22,6 | **1,28** |
+| p9_u64f32 | 29,7 | 32,1 | 1,10 |
+
+Rakit unggul jauh di p1/p5/p6/p7 (p5/p6 ~9x lebih cepat), seimbang di
+p4/p8/p9 (1,08–1,28), dan masih kalah di p2/p3 yang terikat codegen std
+(SipHash non-generik beku di libstd, partisi sort menyimpan `&mut
+PartitionState` di slot, `core::fmt`+`alloc` non-generik) — bukan pass.

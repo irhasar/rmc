@@ -41,13 +41,19 @@ per 4 elements. Fold loop 2.5 → **1.3** ms with the guard, **0.6** ms after
 hoisting it (LLVM 0.4).
 
 **Measured** (`/tmp/lm.sh`, L vs M, `--target <host> -C opt-level=3`, min of 7;
-`p4sec` = p4 with `Instant` around each loop):
+`p4sec` = p4 with `Instant` around each loop). Full p-suite after both changes:
 
 | program | L wall | M wall | M/L | note |
 |---|---|---|---|---|
-| p4_simd | 55.1 | 60.2 | **1.10** | was 1.19 before this change |
-| p4 `fold` loop (4M u32 xor) | 0.4 | **0.6** | 1.5 | was 2.5 (6.3x) |
-| p1/p5/p6/p7 | — | — | 0.68 / 0.11 / 0.12 / 0.83 | unchanged |
+| p1_arith | 81.6 | 56.3 | **0.69** | |
+| p2_mem | 15.9 | 40.6 | 2.65 | std-bound (SipHash + sort regalloc) |
+| p3_calls | 37.0 | 49.4 | 1.34 | std-bound (`core::fmt`+`alloc`) |
+| p4_simd | 55.6 | 60.1 | **1.08** | was 1.19; `fold` loop 2.5→0.6 ms |
+| p5_inline | 57.5 | 6.4 | **0.11** | |
+| p6_scalar | 57.5 | 6.4 | **0.11** | |
+| p7_branchy | 43.4 | 35.0 | **0.82** | |
+| p8_minmax | 17.8 | 22.6 | **1.28** | was 1.42; lane F=6→4 |
+| p9_u64f32 | 29.7 | 32.1 | 1.10 | libcall-bound (`sinf`) |
 
 The rest of p4's gap is the `sincosf` trig loop (41 vs 38, libcall-bound) and
 the `dot` loop (4.5 vs 3.6, `addss` latency chain); `bits` is at parity.
@@ -59,12 +65,23 @@ differential test over `xor`/`add`/`or` × u32/u64 × non-zero init × lengths
 {0,1,2,3,4,5,6,7,8,9,15,16,17,31,32,33,63,64,65,100,999,1000,1001} matches LLVM
 byte-for-byte; std rebuilt with the new `.so` and regressions re-run green.
 
+**Lane factor: prefer F=4 over F=6 for the LCG transform** (`unroll.rs`
+`apply_lanes`). With `F` lanes plus `fb`/`iv`/`mn`/`acur` and the `F+1` large
+constants, F=6 needs more than the 16 allocatable GP registers and spills every
+lane per iteration; F=4 fits. Measured on p8's loop: `(%rsp)` refs 38 (F=6) vs
+23 (F=4), and interleaved A/B (14 rounds, min): **F=6 24.2 ms, F=4 22.7 ms,
+F=2 23.4 ms** (LLVM 17.9). Selection order is now `[4,6,2]` filtered by the
+`RAKIT_LANE_FACTOR` cap, so a bound divisible by 4 picks 4. p8_minmax
+1.42 → **1.28**. Hoisting `C^F` into the prologue was tried and reverted: the
+egraph/ISel rematerialises the constant as a memory-operand `imul` regardless,
+so the disassembly and timing were unchanged.
+
 **Negative / not changed:**
-- Lane factor F=4 vs F=6 for p8: interleaved A/B on the p8 binary says F=4
-  (~22.8 ms) beats F=6 (~24.0), but a 4-bound sweep in one binary says F=6 ≥ F=4
-  for 30M/12M. Contradictory, so the default stays F=6 (do not flip on one A/B).
 - The fold loop is not unrolled 2x; the remaining 0.2 ms is loop overhead, not
   worth the extra code.
+- p2/p3 remain std-bound (SipHash is non-generic and frozen in libstd, sort
+  partition keeps `&mut PartitionState` in a slot, `core::fmt`+`alloc` are
+  non-generic); p4/p9 are libcall- and bounds-check-bound at 1.08-1.10.
 
 ## Session (2026-11-24, reduction probe 4) — the accumulator is not `hparams[1]`
 - Reading the matcher statically settles it: `match_reduction` assumed the

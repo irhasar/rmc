@@ -1536,9 +1536,13 @@ fn apply_lanes(func: &mut ir::Function, plan: &Plan, li: &LaneInfo) -> bool {
     // Widest lane count that divides the trip count. Only even factors are
     // considered: `i | 1` stays linear in the lane step exactly when each lane
     // keeps a fixed parity, which is what turns the forcing term into a
-    // constant add. Measured order on the LCG kernels: 6 < 2 < 4.
+    // constant add. Prefer 4: with `F` lanes plus `fb`/`iv`/`mn`/`acur` and the
+    // `F+1` large constants, F=6 exceeds the 16 allocatable GP registers and
+    // spills every lane per iteration (measured 38 `(%rsp)` refs in p8's loop
+    // vs 23 at F=4), while F=2 wastes ILP. Interleaved A/B on p8_minmax: F=2
+    // ~23.4, F=4 ~23.1, F=6 ~24.2 ms.
     let cap = crate::tunables::lane_factor();
-    let Some(F) = [6u64, 4, 2].into_iter().filter(|f| *f <= cap).find(|f| b % f == 0) else {
+    let Some(F) = [4u64, 6, 2].into_iter().filter(|f| *f <= cap).find(|f| b % f == 0) else {
         return false;
     };
     let c = li.c;
