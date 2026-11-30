@@ -6438,3 +6438,18 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   a store lands in `store_bases` and vetoes the hoist.
 - New unit test `licm_keeps_a_load_when_a_pre_loop_call_returns_its_address`
   (fails without the fix). All 9 licm tests pass; difftest 14 OK.
+
+### review round: vectorize acc2 escape, licm try_call aliases
+- **vectorize** (`f131876`): `match_reduction_rot` exempted `acc2` from
+  `loop_value_escapes`; a direct post-loop read of `acc2` (latch-dominating) then
+  lost its definition on the vector-only path (dominance failure under
+  `RAKIT_VEC_VERIFY`). Exemption dropped (`&[]`); the latch's exit arg is already
+  inside the scanned region so forwarding it stays legal.
+- **licm** (`57c7373`): a `try_call` returns values via `TryCallRet` block args
+  that the alias analysis does not follow, so a store through such an alias did
+  not veto hoisting. A `try_call`'s pointer args are now marked
+  `escapes_to_memory` (conservative; only blocks more hoists).
+- **Still open**: a regression test that `loop_value_escapes` *rejects* a
+  reduction whose post-loop jump forwards the induction result. `vectorize.rs`
+  has no `#[cfg(test)]` module, so this needs a CLIF fixture harness (like the
+  LICM unit tests) or a hand-built IR fixture — not yet written.
