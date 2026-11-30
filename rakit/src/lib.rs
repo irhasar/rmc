@@ -312,21 +312,33 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     }
 
     use rustc_session::config::OptLevel;
-    match sess.opts.optimize {
-        OptLevel::No => {
-            flags_builder.set("opt_level", "none").unwrap();
+    // `RAKIT_MODE=debug` maximises build speed: skip the backend optimiser
+    // (egraph, LICM, ...) even at `-O3`. Runtime performance is the price.
+    if !crate::tunables::optimize_for_runtime() {
+        flags_builder.set("opt_level", "none").unwrap();
+        // The single-pass allocator builds ~0.7% faster but is markedly slower
+        // at runtime, so it is opt-in (`RAKIT_FASTALLOC`) for a maximum-build
+        // debug build; the default keeps the backtracking allocator.
+        if std::env::var_os("RAKIT_FASTALLOC").is_some() {
+            flags_builder.set("regalloc_algorithm", "single_pass").unwrap();
         }
-        OptLevel::Less
-        | OptLevel::More
-        | OptLevel::Size
-        | OptLevel::SizeMin
-        | OptLevel::Aggressive => {
-            // LLVM maps `-O3` to a speed-only objective; rakit used to always
-            // ask Rakit for `speed_and_size`, which lets the backend prefer
-            // shorter encodings over the fastest ones. `RAKIT_OPT_LEVEL`
-            // overrides this for experimentation.
-            let level = crate::tunables::opt_level().unwrap_or("speed_and_size");
-            flags_builder.set("opt_level", level).unwrap();
+    } else {
+        match sess.opts.optimize {
+            OptLevel::No => {
+                flags_builder.set("opt_level", "none").unwrap();
+            }
+            OptLevel::Less
+            | OptLevel::More
+            | OptLevel::Size
+            | OptLevel::SizeMin
+            | OptLevel::Aggressive => {
+                // LLVM maps `-O3` to a speed-only objective; rakit used to always
+                // ask Rakit for `speed_and_size`, which lets the backend prefer
+                // shorter encodings over the fastest ones. `RAKIT_OPT_LEVEL`
+                // overrides this for experimentation.
+                let level = crate::tunables::opt_level().unwrap_or("speed_and_size");
+                flags_builder.set("opt_level", level).unwrap();
+            }
         }
     }
 
