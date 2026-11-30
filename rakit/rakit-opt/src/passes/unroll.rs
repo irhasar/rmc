@@ -53,6 +53,9 @@ pub const PARTIAL_FACTOR: u64 = 6;
 /// latency-bound kernel (libcall or `sqrt` per iteration) busy.
 pub const CLONE_FACTOR: u64 = 4;
 
+/// Clone factor for a float reduction, which is a pure latency chain.
+pub const FLOAT_CLONE_FACTOR: u64 = 16;
+
 /// Longest body chain the unroller will clone. A bounds check adds a block, and
 /// a `f32` dot product has four of them between the header and the arithmetic.
 const MAX_CHAIN: usize = 8;
@@ -1878,9 +1881,47 @@ fn apply(func: &mut ir::Function, plan: &Plan, factor: u64) -> bool {
         && body_len(func, plan) <= CLONE_MAX_INSTS
         && clone_allowed(func, plan)
     {
-        let factor = factor.min(crate::tunables::clone_factor());
+        let cap = if float_reduction(func, plan) {
+            crate::tunables::float_clone_factor()
+        } else {
+            crate::tunables::clone_factor()
+        };
+        let factor = factor.min(cap);
         if factor >= 2 {
             apply_clone(func, plan, factor);
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the loop carries a float state that the body recomputes, i.e. a
+/// float reduction. That carried value is what the backend spills on every back
+/// edge, and it is the only shape the clone path has something to gain from.
+fn float_reduction(func: &ir::Function, plan: &Plan) -> bool {
+    let args: Vec<ir::BlockArg> = match &func.dfg.insts[plan.back_edge] {
+        ir::InstructionData::Jump { destination, .. } => {
+            destination.args(&func.dfg.value_lists).collect()
+        }
+        _ => return false,
+    };
+    let params: Vec<Value> = func.dfg.block_params(plan.header).to_vec();
+    for (k, &p) in params.iter().enumerate() {
+        if !matches!(func.dfg.value_type(p), ir::types::F32 | ir::types::F64) {
+            continue;
+        }
+        let Some(&arg) = args.get(k) else { continue };
+        let ir::BlockArg::Value(arg) = arg else { continue };
+        let ir::ValueDef::Result(inst, 0) = func.dfg.value_def(func.dfg.resolve_aliases(arg)) else {
+            continue;
+        };
+        if !plan.chain.iter().any(|&b| func.layout.block_insts(b).any(|i| i == inst)) {
+            continue;
+        }
+        if matches!(
+            func.dfg.insts[inst].opcode(),
+            Opcode::Fadd | Opcode::Fsub | Opcode::Fmul | Opcode::Fdiv
+        ) {
             return true;
         }
     }
@@ -1927,37 +1968,10 @@ fn clone_allowed(func: &ir::Function, plan: &Plan) -> bool {
     // A header parameter of float type is not enough (a load can be threaded
     // through the loop unchanged); the back edge must feed it from a float
     // arithmetic result computed in the body.
-    let args: Vec<ir::BlockArg> = match &func.dfg.insts[plan.back_edge] {
-        ir::InstructionData::Jump { destination, .. } => {
-            destination.args(&func.dfg.value_lists).collect()
-        }
-        _ => return false,
-    };
-    let params: Vec<Value> = func.dfg.block_params(plan.header).to_vec();
-    for (k, &p) in params.iter().enumerate() {
-        if !matches!(func.dfg.value_type(p), ir::types::F32 | ir::types::F64) {
-            continue;
-        }
-        let Some(&arg) = args.get(k) else { continue };
-        let ir::BlockArg::Value(arg) = arg else { continue };
-        let ir::ValueDef::Result(inst, 0) = func.dfg.value_def(func.dfg.resolve_aliases(arg)) else {
-            continue;
-        };
-        if !plan.chain.iter().any(|&b| func.layout.block_insts(b).any(|i| i == inst)) {
-            continue;
-        }
-        if matches!(
-            func.dfg.insts[inst].opcode(),
-            Opcode::Fadd | Opcode::Fsub | Opcode::Fmul | Opcode::Fdiv
-        ) {
-            return true;
-        }
-    }
     // A float reduction can never be vectorized (SSE2 has no float min/max, and
     // float sums may not be reassociated), so duplicating the body costs nothing
-    // the vectorizer would have done. A 4M-element `f32` dot product measures
-    // 14.2 ms unrolled once and 6.3 ms at factor 4.
-    false
+    // the vectorizer would have done.
+    float_reduction(func, plan)
 }
 
 /// Real instruction count of the loop body. `nop` results are what DCE leaves

@@ -212,6 +212,17 @@ pub fn clone_factor() -> u64 {
     })
 }
 
+/// Clone factor for a float reduction. The body of such a loop is a latency
+/// chain, so the copies keep scaling until the reorder buffer is full; measured
+/// on a `f32` dot product: 4 -> 6.6 ms, 8 -> 5.2, 12 -> 4.7, 16 -> 4.5, 24 -> 5.0.
+pub fn float_clone_factor() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_FLOAT_CLONE_FACTOR") {
+        Some(v) => v.parse().unwrap_or(crate::passes::unroll::FLOAT_CLONE_FACTOR),
+        None => crate::passes::unroll::FLOAT_CLONE_FACTOR,
+    })
+}
+
 /// Whether the unroller fuses a jump-only successor block into its predecessor
 /// (`RAKIT_NO_MERGE` disables it).
 pub fn merge_blocks_enabled() -> bool {

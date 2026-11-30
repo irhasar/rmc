@@ -17,9 +17,14 @@
     computed in the chain. A float *parameter* alone is not enough: p4t's bits
     loop threads an `f32` load through its header, and cloning it killed the
     vectorizer (9.5 -> 14.5 ms).
-- **Result**: p4t dot 14.2 -> 6.3 ms (`mulss` 1 -> 4), p4_simd 73 -> 65 ms
-  (LLVM 57, ratio 1.28 -> 1.14). A/B on all 9 programs (`allaxes`, RREPS=5) shows
-  no other change outside noise.
+- **Factor matters**: a float reduction is a pure latency chain, so the copies
+  keep paying off. Dot sweep: 4 -> 6.6 ms, 8 -> 5.2, 12 -> 4.7, **16 -> 4.5**,
+  24 -> 5.0. `FLOAT_CLONE_FACTOR = 16` (`RAKIT_FLOAT_CLONE_FACTOR`), while every
+  other clone keeps the old factor 4, so std does not get 16x copies of every
+  small loop.
+- **Result**: p4t dot 14.2 -> 4.5 ms (`mulss` 1 -> 16), p4_simd 73 -> 62 ms
+  (LLVM 56, ratio 1.28 -> 1.11). A/B on all 9 programs (`allaxes`, RREPS=5) shows
+  no other change outside noise; binary +1.5 KB on p4t.
 - **Verification**: `./y.sh test --sysroot rakit` -> 65 suites, EXIT=0;
   `bench/regressions.sh` -> all fixtures passed; `rakit-codegen` 211 tests.
 - Debugging note: `RAKIT_VEC_DEBUG=1` prints `MATCHED h=...` per vectorized loop,
