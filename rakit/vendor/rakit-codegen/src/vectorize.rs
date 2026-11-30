@@ -1217,11 +1217,12 @@ fn match_reduction_rot(func: &Function, h: Block) -> Option<RPlanRot> {
         vdbg!("rot {:?}: uses acc={} load={} acc2={}", h, acc_uses, l_uses, acc2_uses);
         return None;
     }
-    // No loop-defined value may be read outside the loop except the accumulator
-    // that reaches the exit (its single block argument, replaced by the vector
-    // total). `i2` and any other body result are not defined on the vector-only
-    // path, so a read of one outside `{h, b}` would be undefined SSA.
-    if loop_value_escapes(func, &[h, b], &[acc2r]) {
+    // No loop-defined value may be read outside the loop — not even `acc2`.
+    // The latch's exit argument is already inside the region, so forwarding
+    // `acc2` from the latch to the exit parameter stays legal; only a direct
+    // read of `acc2` (or any other body result) outside `{h, b}` is undefined
+    // on the vector-only path.
+    if loop_value_escapes(func, &[h, b], &[]) {
         return None;
     }
     // Preheader and its entry values.
