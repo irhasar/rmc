@@ -1239,29 +1239,31 @@ fn apply_reduction_rot(func: &mut Function, p: RPlanRot) {
         let mut cur = FuncCursor::new(func).at_bottom(p.preheader);
         let zero = cur.ins().iconst(p.lanes.scalar(), 0);
         let zv = cur.ins().splat(vt, zero);
-        match p.n {
-            // A literal bound is validated below `u64::MAX / size`, so
-            // `i + per_vec` cannot wrap and the vector loop needs only the
-            // `nxt <= n` test.
-            Bound::Const(_) => {
-                cur.ins().jump(vh, &[p.start.into(), zv.into()]);
-            }
-            // A runtime bound can be near `u64::MAX`; reject that once here
-            // (falling back to the scalar loop) so the hot loop does not have
-            // to re-check the increment for wraparound every iteration.
-            Bound::Runtime(v) => {
-                let lim = (u64::MAX - p.lanes.per_vec() as u64) as i64;
-                let limv = cur.ins().iconst(types::I64, lim);
-                let big = cur.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, v, limv);
-                cur.ins().brif(
-                    big,
-                    h,
-                    &[p.start.into(), p.init.into()],
-                    vh,
-                    &[p.start.into(), zv.into()],
-                );
-            }
+        let n = match p.n {
+            Bound::Const(c) => cur.ins().iconst(types::I64, c),
+            Bound::Runtime(v) => v,
+        };
+        // A bottom-tested loop runs its body even when `start >= n` (a
+        // "negative" start that wraps to a huge unsigned value, or an
+        // already-past-the-end start). The vector path would skip that
+        // iteration, so route any such start to the original scalar header,
+        // which reproduces the loop exactly.
+        let mut skip = cur.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, p.start, n);
+        if let Bound::Runtime(v) = p.n {
+            // A runtime bound near `u64::MAX` would also wrap the vector
+            // increment, so take the scalar path there too.
+            let lim = (u64::MAX - p.lanes.per_vec() as u64) as i64;
+            let limv = cur.ins().iconst(types::I64, lim);
+            let big = cur.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, v, limv);
+            skip = cur.ins().bor(skip, big);
         }
+        cur.ins().brif(
+            skip,
+            h,
+            &[p.start.into(), p.init.into()],
+            vh,
+            &[p.start.into(), zv.into()],
+        );
     }
     {
         let mut cur = FuncCursor::new(func).at_bottom(vh);
