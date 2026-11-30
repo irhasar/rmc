@@ -99,6 +99,32 @@ lane type; packed-mnemonic assertions in `regressions.sh`). **h_simd 1.29 →
 1.10 → 1.06. The `_mm_*` bodies are now small enough to inline, so
 `pmullw`/`paddw` appear directly in the caller.
 
+**Session (2026-11-30, store_forward keeps slot facts across heap stores) —
+LANDED, p3 1.45→1.20, h_mem 1.48→1.36.**
+`store_forward::record_store` only kept a stack-slot fact across a store when
+*both* bases resolved to different stack slots; a store through a **heap
+pointer** (prov = None) fell to the conservative `_ => false` and killed every
+slot fact. But a heap pointer cannot reach a *private* stack slot (its address
+never escapes), so the slot fact must survive. `record_store` now computes
+`store_base_is_heap` (a **completed** `for_each_provenance_slot` walk over the
+store's base that visits no slot) and keeps `(None, Some(_))` facts when it
+holds. Sound: a truncated walk stays conservative; the rule only *keeps more*
+facts, so it can only forward more, never fewer.
+- **Biggest effect is `core::fmt`/`format!`:** p3_calls 54.3 → 44.5 ms
+  (direct A/B of the two binaries, min-of-15 ×3, identical output) — the fmt
+  path is full of heap-pointer stores (`String` buffer) between stack-slot
+  state accesses. h_mem 1.48 → 1.36. p2_mem within noise (2.25 → 2.28): its
+  sort is regalloc-bound, so extra forwarding does not pay there.
+- **Tried and rejected the same round:** a block_mem_forward *fixpoint* (meet
+  over all predecessors instead of single-predecessor inheritance, plus
+  forwarded-load alias resolution so a loop that stores a header back keeps its
+  fact). Correct (regressions green after fixing an inverted `==`/`!=` retain
+  bug that `t_ptr_store_alias` caught: `7 0` → `1 0`), and it did improve
+  h_mem — but only because it forwards more, the *same* mechanism this
+  store_forward fix uses more cheaply; on p2 it regressed 2.25 → 2.32. Reverted:
+  the single-predecessor version plus the heap-store fix gets the wins without
+  the p2 regression or the extra pass complexity.
+
 **Session (2026-11-30, `block_mem_forward` pass) — LANDED, p2 2.49→2.25.**
 New `rakit-opt/src/passes/block_mem_forward.rs` (runs after `StoreForwardPass`).
 Within a block it forwards an access to `(base, offset, type)` to the most
