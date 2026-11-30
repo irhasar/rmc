@@ -142,6 +142,23 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, p2 regalloc data) — knobs are exhausted
+- `RAKIT_REGALLOC_DEBUG=1` on `p2_mem` reports only **16 functions** (the rest
+  allocate cleanly). Worst: `User(index=73)` 15 spillslots/66 edits,
+  `index=4` 11/35, `index=37` 10/**183** edits, `index=49` 9/84, `index=38`
+  9/38. Those five are the whole p2 gap; everything else is spill-free.
+- A/B on `p2_mem` (5 reps, min): default 40.5, `RAKIT_NO_LICM=1` 40.8,
+  `RAKIT_NO_COLLAPSE=1` 40.0 - all inside noise. So the spills are **not**
+  caused by the vendored LICM hoisting loads or by the unroller's latch
+  collapse; the pressure is inherent to the partition/hash code shape.
+- Therefore the remaining levers, in order: (a) vendor `regalloc2` and change
+  Ion's spill/split heuristics (it is NOT vendored today - it comes from
+  crates.io, so this needs `cargo vendor` + a path patch), (b) a rakit-opt pass
+  that shortens live ranges around the closure calls in `partition_*`
+  (rematerialise instead of carrying), (c) accept p2.
+- `machinst/compile.rs` already uses `Algorithm::Ion` (backtracking) with
+  `validate_ssa = true`, so neither the algorithm nor SSA validation is
+  mistuned; `SinglePass`/`Fastalloc` measured 31% worse earlier.
 ## Session (2026-11-24, rbp is already free) — the frame pointer is NOT the lever
 - The vendored x64 backend **already implements frame-pointer omission**:
   `compute_frame_layout` sets `needs_frame_pointer = preserve_frame_pointers()
