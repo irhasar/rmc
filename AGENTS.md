@@ -1,3 +1,27 @@
+## Session (2026-11-24, regalloc instrumentation) — where the spills are
+- New knob `RAKIT_REGALLOC_DEBUG=1` (vendored `src/machinst/compile.rs`, flag
+  cached in a `OnceLock`): prints, per function that spills,
+  `[ra] name=<func> clif_insts= vcode_insts= spillslots= edits= stack_ops=`.
+  `edits` counts spill/reload moves - the number to watch.
+- **p2t (300k sort+hash) has 16 spilling functions out of ~150.** Biggest:
+  `u0:54` 1800 CLIF -> 523 vcode insts, 20 spill slots, 91 edits; `u0:75`
+  902 -> 204, 15 slots, 66 edits; `u0:46` 1117 -> 172, 10 slots but **183
+  edits** (the most move-heavy body, most likely the partition); `u0:4`
+  1226 -> 218, 11 slots.
+- **No first-party pass is responsible.** A/B on p2t (sort ms): default 12.10,
+  `RAKIT_NO_IFCONV` **16.37** (if-conversion is worth 4.3 ms there),
+  `NO_ROTATE` 12.12, `NO_DIVTEST` 12.28, `NO_BCE` 12.24, `NO_MERGE` 11.88,
+  `NO_DEAD_LOOP` 12.01. On the hash half, `RAKIT_SF_NO_CBE=1` costs 22.7 -> 41.8
+  ms: store forwarding's cross-block dataflow is worth 19 ms. Everything else
+  is noise, so the remaining p2 gap is regalloc-internal.
+- **Remaining levers, both large:** (a) free `rbp` by honouring
+  `preserve_frame_pointers` on x64 - one more allocatable register, but the two
+  earlier attempts segfaulted/miscompiled through `setup_area_size` and the
+  clobber offsets, so it needs an ABI audit, not a flag flip; (b) patch
+  regalloc2 itself (it is a crates.io dep, so that means vendoring it too).
+  Neither is a session-sized safe change; the suite can now be run to validate
+  (build peak 3.9 GB of 16 GB).
+
 ## Session (2026-11-24, naming + lane factor 8) — rebrand finished, F=8 rejected
 - The modified tree no longer names itself after the upstream technology:
   `clif_setting` -> `rakit_setting` in `src/lib.rs`, the debug dump
