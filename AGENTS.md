@@ -6494,3 +6494,11 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   matcher (`body_chain_checked`) needs. A proper fix must skip param joins inside
   a natural loop (needs loop analysis in the pass), which is a larger change. The
   guard therefore stays; the diagnostic env gate was reverted.
+- **merge_blocks loop-aware param joins (LANDED)**: `merge_blocks` computes
+  `LoopAnalysis` once (merging only removes blocks, so a block outside every
+  natural loop stays outside one) and now merges a parameter-carrying join when
+  it is **outside** every loop, while keeping the guard inside loops (that is
+  what the reduction matcher needs). Measured on `t_vectorize_fold`: merges
+  395 -> **420** (+25) with `paddd`/`paddq` still **2** (unrestricted merging gave
+  434 but 0). Verified: build clean, difftest 14 OK, `regressions.sh` all
+  fixtures pass.

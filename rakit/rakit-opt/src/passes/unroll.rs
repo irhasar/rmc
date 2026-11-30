@@ -119,6 +119,17 @@ struct Plan {
 /// if-conversion still has one); each is aliased to the argument the edge passes,
 /// which keeps every use valid once the block is gone.
 fn merge_blocks(func: &mut ir::Function) {
+    // Computed once: merging only removes blocks, so a block that starts outside
+    // every natural loop stays outside one. A param join inside a loop is never
+    // merged, because that destroys the multi-block chain the reduction matcher
+    // needs.
+    let mut loops = rakit_codegen::loop_analysis::LoopAnalysis::new();
+    {
+        let cfg0 = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
+        let mut dom = rakit_codegen::dominator_tree::DominatorTree::new();
+        dom.compute(func, &cfg0);
+        loops.compute(func, &cfg0, &dom);
+    }
     loop {
         let mut merged = false;
         let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
@@ -126,11 +137,11 @@ fn merge_blocks(func: &mut ir::Function) {
             if Some(block) == func.layout.entry_block() {
                 continue;
             }
-            // Merging a block that carries parameters changes the shape the
-            // reduction vectorizer matches (measured: it lost `paddd`/`paddq` on
-            // the fold fixture), so those joins stay. The substitution below is
-            // kept for a shape that carries none.
-            if !func.dfg.block_params(block).is_empty() {
+            // A parameter-carrying join inside a natural loop is left alone:
+            // merging it destroys the multi-block chain the reduction matcher
+            // needs (measured: `paddd`/`paddq` vanished on the fold fixture).
+            // Outside loops the substitution below is safe and helps.
+            if !func.dfg.block_params(block).is_empty() && loops.innermost_loop(block).is_some() {
                 continue;
             }
             let mut preds = cfg.pred_iter(block).map(|p| p.block);
