@@ -1,3 +1,29 @@
+## Session (2026-11-24, close-out) — final matrix, and one rejected LICM experiment
+
+- **Committed as `397b4a6`** (local, not pushed): dead-loop elimination, the xor/or +
+  `i != end` vectorizer widening, the opt-in `BoundsCheckPass`, fixtures
+  `t_dead_loop` / `t_vectorize_bitcast`, and the `regressions.sh` rule that a knob must
+  change the binary.
+- **Authoritative `allaxes.sh` matrix** (`CREPS=3 RREPS=7`, 45 rows `ok`, `EXIT=0`), M vs L
+  runtime: p1 **0.70**, p2 2.41, p3 1.49, p4 1.30, p5 **0.10**, p6 **0.10**, p7 **0.84**,
+  p8 1.33, p9 1.10. Compile wall: M ≤ L on eight of nine (p5 is 86 vs 83 ms, noise) and
+  half of L on p2 (157 vs 247). Size: M 4.05–4.15 MB against L's 4.61–4.64 MB, i.e. 10–12%
+  smaller on every program. So rakit wins p1/p5/p6/p7, ties p9, and loses p2/p3/p4/p8.
+- **Rejected experiment — loop-local call-escape analysis in `licm.rs`.** Replacing
+  `call_may_write = loop_has_call && escapes.contains(slot)` with "only slots whose address
+  reaches a call *inside this loop*" would let a `Vec` header load hoist out of a loop that
+  calls `sinf`. It fires and is sound (a call can only write a slot it was handed), but it
+  measures **neutral on p4/p9/p1 and 5% worse on p8** (more hoisted loads, more register
+  pressure), so it was reverted. The existing condition already covers the cases that
+  matter.
+- **What the four losing programs need, in order of expected payoff:** p2 and p3 are in the
+  *Rakit-built std* (`slice::sort`/`hashbrown` spills, `core::fmt` + `alloc` in
+  `format!`), i.e. backend and std work, not passes; p4's dot loop needs a vectorizer that
+  takes two distinct loads and a `fabs` (today `match_reduction` requires exactly one
+  load); p8 needs better register allocation in the lane loop (memory-operand `imul` plus
+  a `mov` shuffle per element). The `fabs` mask (`mov $imm; movd; andps`) cannot be
+  hoisted without x64 constant-pool support, which this vendored version does not have.
+
 ## Session (2026-11-24, last, branch `rakit-exp16`) — bounds-check elimination: designed, measured, not yet stable
 
 - **Where p4's remaining 15 ms actually is.** Staged the real program (trig fill, dot,
