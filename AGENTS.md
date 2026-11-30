@@ -1,3 +1,12 @@
+## Session (2026-11-30, `rakit-exp16`) — `RAKIT_MODE=release|debug` build/runtime profiles
+- **Feature (committed `b5ffc52`)**: a `RAKIT_MODE` selector trading build time against runtime.
+  - `release` (default, unchanged): full Rakit pass pipeline + inliner = the tuned max-runtime config.
+  - `debug`: skip the entire pipeline + inliner = fastest build, runtime sacrificed.
+- Wired via `rakit-opt/src/tunables.rs` (`Mode` enum, `mode()`, `optimize_for_runtime()`, cached in a `OnceLock`), gated at the two build-cost sites in `src/base.rs`: the pass pipeline (`if optimize_for_runtime() { pipeline.push(..) }`) and the inliner (`&& optimize_for_runtime()`). Unknown `RAKIT_MODE` warns once and falls back to `release`.
+- **Measured** (opt-level 3, `measure.py`-style, min-of-15 / best-of-3): p2_mem build 208→129 ms (**−38%**), runtime 2.63× slower; p1_arith build 0.95×, runtime 1.94×; p5_inline build 1.00×, runtime 69× (the affine unroller is what makes p5 fast); p8 build 1.00×, runtime 2.14×. So `debug` pays off on pass-heavy code (where builds are slow) and small programs stay front-end-bound (build ~equal) but lose the passes' runtime win.
+- **Soundness**: both modes produce byte-identical program output (the skipped passes are sound optimisations) — verified by `bench/difftest.sh` in both modes (13/13 each). Release p2 size is byte-identical to before (4133584).
+- Interface is the env var `RAKIT_MODE` (works with cargo: `RAKIT_MODE=debug cargo rakit build`); rakit can't add new `-C` options and `-Cllvm-args` plumbing to `rakit-opt` would be indirect, so the env var is the clean route.
+
 ## Session (2026-11-30, `rakit-exp16`) — vectorized `.fold()`/`.sum()` reductions (bottom-tested loops)
 
 **Landed** in `vendor/rakit-codegen/src/vectorize.rs`: a new
