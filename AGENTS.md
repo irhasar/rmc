@@ -6478,3 +6478,11 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   `t_simd_ops` stays binary-wide: its `pmullw` lives in
   `core::core_arch::sse2::_mm_mullo_epi16`, not the fixture crate. The `$fx`
   pmuludq loop is still binary-wide.
+- **perf notes**: (a) `unroll::analyze` now builds the CFG once per function
+  instead of once per candidate block. (b) `merge_blocks` applies its parameter
+  aliases only after every parameter validated (no half-rewritten block); the
+  early "no params" guard stays because allowing param joins **loses the
+  reduction vectorization** (`paddd`/`paddq` disappeared on `t_vectorize_fold`)
+  - measured, so it was reverted. (c) `licm::sret_slots` was already correct
+  (matches `Call`/`CallIndirect` and uses `*args` + `sig.params`), so the note
+  was stale.

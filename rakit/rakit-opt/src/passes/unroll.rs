@@ -126,6 +126,10 @@ fn merge_blocks(func: &mut ir::Function) {
             if Some(block) == func.layout.entry_block() {
                 continue;
             }
+            // Merging a block that carries parameters changes the shape the
+            // reduction vectorizer matches (measured: it lost `paddd`/`paddq` on
+            // the fold fixture), so those joins stay. The substitution below is
+            // kept for a shape that carries none.
             if !func.dfg.block_params(block).is_empty() {
                 continue;
             }
@@ -147,6 +151,7 @@ fn merge_blocks(func: &mut ir::Function) {
                 continue;
             }
             let mut substitutable = true;
+            let mut subst: Vec<(Value, Value)> = Vec::with_capacity(params.len());
             for (param, arg) in params.iter().zip(&args) {
                 let Some(value) = arg.as_value() else {
                     substitutable = false;
@@ -156,10 +161,16 @@ fn merge_blocks(func: &mut ir::Function) {
                     substitutable = false;
                     break;
                 }
-                func.dfg.change_to_alias(*param, value);
+                subst.push((*param, value));
             }
             if !substitutable {
                 continue;
+            }
+            // Apply the aliases only after every parameter validated: aliasing as
+            // we went would leave the block half-rewritten when a later argument
+            // could not be substituted.
+            for (param, value) in subst {
+                func.dfg.change_to_alias(param, value);
             }
             for inst in func.layout.block_insts(block).collect::<Vec<_>>() {
                 func.layout.remove_inst(inst);
@@ -698,6 +709,8 @@ fn analyze(func: &ir::Function) -> Vec<Plan> {
     let dfg = &func.dfg;
     let layout = &func.layout;
     let dbg = crate::tunables::unroll_debug();
+    // Built once: the predecessor query below runs for every candidate block.
+    let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
 
     for body in layout.blocks() {
         let Some(term) = layout.last_inst(body) else { continue };
@@ -727,7 +740,6 @@ fn analyze(func: &ir::Function) -> Vec<Plan> {
         // every block has one predecessor and no parameters, which is what makes
         // the chain clonable as a unit.
         let chain = {
-            let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
             let mut chain = vec![body];
             while chain.len() < MAX_CHAIN {
                 let head = chain[0];
