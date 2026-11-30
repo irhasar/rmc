@@ -6502,3 +6502,19 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   395 -> **420** (+25) with `paddd`/`paddq` still **2** (unrestricted merging gave
   434 but 0). Verified: build clean, difftest 14 OK, `regressions.sh` all
   fixtures pass.
+### allaxes snapshot after the review-fix batch (CREPS=2 RREPS=5, 45/45 ok)
+| prog | L run | M run | M/L | L size | M size |
+|---|---|---|---|---|---|
+| p1_arith  | 83 | 56 | **0.67** | 4635232 | 4138232 |
+| p2_mem    | 19 | 37 | 1.95 | 4639896 | 4132576 |
+| p3_calls  | 37 | 41 | 1.11 | 4612368 | 4056768 |
+| p4_simd   | 56 | 61 | 1.09 | 4636096 | 4143576 |
+| p5_inline | 58 |  7 | **0.12** | 4609368 | 4049808 |
+| p6_scalar | 58 |  7 | **0.12** | 4609368 | 4049808 |
+| p7_branchy| 50 | 40 | **0.80** | 4609520 | 4049984 |
+| p8_minmax | 18 | 23 | 1.28 | 4609544 | 4050160 |
+| p9_u64f32 | 30 | 32 | 1.07 | 4635448 | 4138504 |
+M wins p1/p5/p6/p7, near-parity p3/p4/p9, loses p2/p8; size ~11% under LLVM
+everywhere. This is a **snapshot, not an A/B**: RREPS=5 is noisy and the
+pre-`381300c` compiler was not rebuilt for comparison (that would need a std
+rebuild), so the `merge_blocks` change's runtime effect is unmeasured.
