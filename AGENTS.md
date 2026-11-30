@@ -1,3 +1,16 @@
+## Session (2026-11-24, reduction extra params) — second gate still unknown
+- Re-applied the `Extra { params, init }` half (threading loop-invariant header
+  params through the generated vector header/body/reduction blocks) on top of
+  the landed chain patch. Test `/tmp/red2.rs` = two identical indexed xor
+  reductions where `t` from the first is live across the second: **only the
+  first vectorizes** (`pxor` count stays 1, 17.3-20.3 ms vs 17.3 for the
+  unpatched build), so the extra-param loop still produces no plan. Reverted
+  again - keep the tree free of unexercised paths.
+- So `hparams.len() >= 2` + forwarding the extras is *necessary but not
+  sufficient*. Next probe: with the extra patch in place, print
+  `hparams.len()`/`types` and the stage number for the *second* loop's header
+  (the first loop's header is easy to recognise: it is the one that matches).
+  Do not assume the gate is the param count.
 ## Session (2026-11-24, reduction chain LANDED) — bounds-checked reductions vectorize
 - `match_reduction` now walks `body_chain_checked(func, s0, h)` instead of
   requiring the body to be the header's direct successor, scans every chain
