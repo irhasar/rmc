@@ -94,6 +94,10 @@ check t_vectorize_shift_var $'n=1000 s=0 4443170450025176819 4443170450025176819
 check t_vectorize_inplace $'n=1000 2067684494068040691 4955472742519183899 2257382229062978179 7219609798812422243 mix=1216567661396735\nn=999 4938945738208900473 14598870757050654369 6360620038797656489 3574130843177975441 mix=16855457192477885161\nn=17 3956057608133206998 12127250348921852964 14400859015502114329 18144213985805612505 mix=13086125181362180361\nn=15 4854181577974998993 2643014722888691377 4245625956762491497 4326354876010677041 mix=16259185720986712641\nn=1 4953162257141659110 15597959157331910276 4953163356653287321 341477803479070617 mix=4953163356653287321\nn=0 1469598103934665603 1469598103934665603 1469598103934665603 1469598103934665603 mix=1469598103934665603'
 check t_vectorize_slice $'n=1000 2067684494068040691 2257382229062978179 2067684494068040691\nn=999 4938945738208900473 6360620038797656489 4938945738208900473\nn=17 3956057608133206998 14400859015502114329 3956057608133206998\nn=15 4854181577974998993 4245625956762491497 4854181577974998993\nn=1 4953162257141659110 4953163356653287321 4953162257141659110\nn=0 1469598103934665603 1469598103934665603 1469598103934665603'
 check t_vectorize_guards $'n=1000 sum=499500 ctr=1000 mul2=14734897173167142259 mul8=5635034875195320451 sum2=499500 ctr2=1000\nn=4 sum=6 ctr=4 mul2=4806693891325407483 mul8=17023279625793469443 sum2=6 ctr2=4\nn=3 sum=3 ctr=3 mul2=12198867445692768159 mul8=12189314888668763241 sum2=3 ctr2=3\nn=1 sum=0 ctr=1 mul2=4953163356653287321 mul8=4953163356653287321 sum2=0 ctr2=1\nn=0 sum=0 ctr=0 mul2=1469598103934665603 mul8=1469598103934665603 sum2=0 ctr2=0'
+# `iter().fold()`/`sum()` lower to a bottom-tested loop; the rotated-reduction
+# matcher vectorizes it. Non-zero init (`xor_u32_init`) pins that the final fold
+# into the accumulator uses the reduction op (xor), not `+`.
+check t_vectorize_fold $'n=1000 xor=1899667328 xorinit=1986089621 or=4294967295 sum=1107044012 qxor=6686210475286864 qsum=13977821321872453436\nn=999 xor=2239104910 xorinit=2184039067 or=4294967295 sum=1303350942 qxor=12094449611604432676 qsum=1885695058595264712\nn=7 xor=1011663598 xorinit=991367163 or=4294967295 sum=548042286 qxor=2968555674489601604 qsum=4519652186124702232\nn=5 xor=2652207293 xorinit=2572072360 or=4278190079 sum=1812773059 qxor=9313461921640857259 qsum=8301130021147494185\nn=3 xor=1013904234 xorinit=993345151 or=3196058619 sum=1083245724 qxor=16785510058775691160 qsum=645664601365397862\nn=1 xor=2654435769 xorinit=2574038188 or=2654435769 sum=2654435769 qxor=3735928559 qsum=3735928559\nn=0 xor=0 xorinit=123456789 or=0 sum=0 qxor=0 qsum=0'
 # The LCG lane transform picks the widest even factor that divides the trip
 # count (2/4/6), and only even factors keep `i | 1` linear per lane. Bounds that
 # are not divisible by 6, and tiny bounds that never enter the wide path, must
@@ -775,6 +779,21 @@ for fx in t_vectorize_unit t_vectorize_guard t_vectorize_dyn t_vectorize_multi t
         echo "[regression] $fx: objdump unavailable, skipping SIMD assertion" >&2
     fi
 done
+
+# The rotated (bottom-tested) reduction path has no `imul`, so use the packed
+# adds: `sum_u32` lowers to `paddd` and `sum_u64` to `paddq`, and neither appears
+# in the binary when the vectorizer is disabled (checked against
+# RAKIT_NO_VECTORIZE). That pins *this* fixture's iterator reductions.
+if command -v objdump >/dev/null 2>&1; then
+    if ! objdump -d "$TMP/t_vectorize_fold_M" --no-show-raw-insn 2>/dev/null | grep -q paddd; then
+        echo "[regression] t_vectorize_fold: no paddd (u32 fold reduction not vectorized)" >&2
+        fail=1
+    fi
+    if ! objdump -d "$TMP/t_vectorize_fold_M" --no-show-raw-insn 2>/dev/null | grep -q paddq; then
+        echo "[regression] t_vectorize_fold: no paddq (u64 fold reduction not vectorized)" >&2
+        fail=1
+    fi
+fi
 
 # If-conversion of a bare `if` (no `else`) has no stable byte-level marker: the
 # rewrite is a branch-to-select swap and the output is identical either way. So

@@ -1,3 +1,71 @@
+## Session (2026-11-30, `rakit-exp16`) — vectorized `.fold()`/`.sum()` reductions (bottom-tested loops)
+
+**Landed** in `vendor/rakit-codegen/src/vectorize.rs`: a new
+`match_reduction_rot` / `apply_reduction_rot` pair that vectorizes the
+*rotated* (bottom-tested) reduction loop that `Iterator::fold`/`sum` lower to.
+`match_reduction` only accepts a **top-tested** header (`brif i<n`), but a
+`for x in v.iter()` / `v.iter().sum()` loop lowers to a do-while:
+
+    h(i, acc): <addr = base + i*size; load> ; jump b
+    b:         i2 = i + 1 ; acc2 = acc OP load ; brif (i2 == n), exit(acc2), h(i2, acc2)
+
+The header is not the test block, so the existing matcher never fires (p4's
+`fold` loop measured 2.5 ms vs LLVM 0.4). The new path matches the exact shape
+(2 header params `(i64 i, elem acc)`, header falls through to a single-pred
+latch, latch tests `i2 == n`, `i2 = i+1`, one `notrap` load via
+`base + i*shift`, `acc`/load each used once, `acc2` only as the two branch
+args, exit block takes exactly `acc2`), then emits a vector prefix:
+
+    P -> vh(start, splat(0))         (runtime bound also guards `n < u64::MAX-per_vec`)
+    vh(i,vacc): i+per_vec <= n ? vb : red
+    vb: load 16B, reduce into vacc, i+=per_vec
+    red: horizontal-reduce vacc, total = reduce(init, sum),
+         i < n ? h(i,total) : exit(total)     (do-while must NOT re-enter at i==n)
+
+The original loop is left as the scalar tail. Uint32 → `pxor`/`paddd`/`por`
+(`I32X4`, per_vec 4), u64 → `I64X2` (per_vec 2). Ops: `Iadd`/`Bxor`/`Bor` only
+(float reductions are order-sensitive; `Band` has identity all-ones so is out).
+
+**Correctness bug fixed in the existing `apply_reduction`**: the final fold of
+`init` into the horizontal sum was `iadd(init, sum)` unconditionally, which is
+wrong for `bxor`/`bor` when `init != 0` (it only looked right because
+`fold(0, ^)` has init 0). Now `emit_reduce(op, init, sum)`. The new fixture's
+`xor_u32_init` (init `123456789`) pins it: with the old code `n=0` still prints
+the init but `n>0` diverges from LLVM.
+
+**Guard hoisted out of the hot loop** (both new path and its `vh`): the
+per-iteration `nxt > i` wraparound check is replaced by one `n < u64::MAX-per_vec`
+test in the preheader (runtime bound only; a const bound is already validated
+`< u64::MAX/size`). The vector body is then `movdqu; pxor; add $4; cmp; jbe`
+per 4 elements. Fold loop 2.5 → **1.3** ms with the guard, **0.6** ms after
+hoisting it (LLVM 0.4).
+
+**Measured** (`/tmp/lm.sh`, L vs M, `--target <host> -C opt-level=3`, min of 7;
+`p4sec` = p4 with `Instant` around each loop):
+
+| program | L wall | M wall | M/L | note |
+|---|---|---|---|---|
+| p4_simd | 55.1 | 60.2 | **1.10** | was 1.19 before this change |
+| p4 `fold` loop (4M u32 xor) | 0.4 | **0.6** | 1.5 | was 2.5 (6.3x) |
+| p1/p5/p6/p7 | — | — | 0.68 / 0.11 / 0.12 / 0.83 | unchanged |
+
+The rest of p4's gap is the `sincosf` trig loop (41 vs 38, libcall-bound) and
+the `dot` loop (4.5 vs 3.6, `addss` latency chain); `bits` is at parity.
+
+**Gate:** `bench/regressions.sh` all fixtures pass (new `t_vectorize_fold`, and
+a `paddd`/`paddq` disasm assertion — neither appears with `RAKIT_NO_VECTORIZE=1`);
+`RAKIT_VEC_VERIFY=1` passes on the differential sweep; a standalone
+differential test over `xor`/`add`/`or` × u32/u64 × non-zero init × lengths
+{0,1,2,3,4,5,6,7,8,9,15,16,17,31,32,33,63,64,65,100,999,1000,1001} matches LLVM
+byte-for-byte; std rebuilt with the new `.so` and regressions re-run green.
+
+**Negative / not changed:**
+- Lane factor F=4 vs F=6 for p8: interleaved A/B on the p8 binary says F=4
+  (~22.8 ms) beats F=6 (~24.0), but a 4-bound sweep in one binary says F=6 ≥ F=4
+  for 30M/12M. Contradictory, so the default stays F=6 (do not flip on one A/B).
+- The fold loop is not unrolled 2x; the remaining 0.2 ms is loop overhead, not
+  worth the extra code.
+
 ## Session (2026-11-24, reduction probe 4) — the accumulator is not `hparams[1]`
 - Reading the matcher statically settles it: `match_reduction` assumed the
   header is `(i, acc)`. For a reduction with a live value (`block3(i64, i32,

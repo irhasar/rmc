@@ -3355,3 +3355,75 @@ memuat `exit`, `output_ok`, dan `valid` untuk harness.
 - Kasus negatif allaxes (mismatch output, drift output antar-run, `exit 7`,
   compile error) dan heldout (`INPUTS=100:65536`) semuanya keluar `rc=1` tanpa
   baris timing palsu. Baris `COMPILE_FAIL` tetap memuat compile wall/CPU/RSS.
+
+## 33. Vektorisasi reduksi `iter().fold()`/`sum()` (loop bottom-tested) — p4 1,19→1,10
+
+### 33.1 Masalah
+
+`for x in v.iter() { .. }` dan `v.iter().sum()`/`fold()` menurun ke loop
+**do-while** (bottom-tested): header `h(i, acc)` memuat lalu `jump` ke latch `b`,
+dan **latch** yang menguji `i+1 == n`:
+
+    h(i, acc): <addr = base + i*size; load> ; jump b
+    b:         i2 = i+1 ; acc2 = acc OP load ; brif (i2 == n), exit(acc2), h(i2, acc2)
+
+Matcher reduksi lama (`match_reduction`) hanya menerima header **top-tested**
+(`brif i<n`), jadi bentuk ini tidak pernah cocok. Di p4 loop
+`c.iter().fold(0, ^)` (4 juta u32) berjalan **2,5 ms** vs LLVM **0,4 ms** (6,3x).
+
+### 33.2 Perbaikan (`vendor/rakit-codegen/src/vectorize.rs`)
+
+- `match_reduction_rot` + `apply_reduction_rot`: mencocokkan bentuk di atas
+  (2 param header `(i64 i, elem acc)`, header jatuh ke latch satu-pred, latch
+  menguji `i2 == n`, `i2 = i+1`, satu `load` `notrap` lewat `base + i*shift`,
+  `acc`/hasil load masing-masing dipakai sekali, `acc2` hanya sebagai dua arg
+  cabang, blok exit menerima tepat `acc2`). Hanya `Iadd`/`Bxor`/`Bor`
+  (reduksi float bergantung urutan; `Band` identitasnya all-ones).
+- Emisi prefiks vektor; loop asli tetap dipakai sebagai ekor skalar:
+
+      P -> vh(start, splat(0))            (bound runtime: preheader uji n < u64::MAX-per_vec)
+      vh(i,vacc): i+per_vec <= n ? vb : red
+      vb: load 16B, gabung ke vacc, i += per_vec
+      red: reduksi horizontal vacc; total = reduce(init, sum);
+           i < n ? h(i,total) : exit(total)   (do-while TIDAK boleh masuk lagi di i==n)
+
+- **Bug laten diperbaiki**: penggabungan `init` di `apply_reduction` lama selalu
+  `iadd(init, sum)`, salah untuk `bxor`/`bor` saat `init != 0` (tampak benar
+  hanya karena `fold(0, ^)`). Sekarang `emit_reduce(op, init, sum)`.
+- **Guard wraparound diangkat keluar loop**: cek `nxt > i` per iterasi diganti
+  satu uji `n < u64::MAX-per_vec` di preheader (hanya untuk bound runtime).
+  Badan vektor jadi `movdqu; pxor; add $4; cmp; jbe` per 4 elemen.
+
+### 33.3 Hasil
+
+Loop fold p4: **2,5 → 1,3 ms** (dengan guard) → **0,6 ms** (guard diangkat),
+LLVM 0,4. p4_simd total **60,2 vs 55,1 ms (1,10)**, sebelumnya 1,19. Sisa gap
+p4: loop trig `sincosf` (41 vs 38, terikat libcall) dan loop `dot`
+(4,5 vs 3,6, rantai latensi `addss`); loop `bits` sudah setara.
+
+### 33.4 Verifikasi
+
+- `bench/regressions.sh` → `all fixtures passed` (fixture baru
+  `t_vectorize_fold` + asersi disasm `paddd`/`paddq`, keduanya hilang dengan
+  `RAKIT_NO_VECTORIZE=1`).
+- Uji diferensial mandiri: `xor`/`add`/`or` × u32/u64 × init non-nol × panjang
+  {0..9,15,16,17,31,32,33,63,64,65,100,999,1000,1001} identik byte-per-byte
+  dengan LLVM; `RAKIT_VEC_VERIFY=1` lulus.
+- std dibangun ulang dengan `.so` baru lalu regresi dijalankan ulang (hijau).
+
+### 33.5 Matriks (L vs M, `--target <host> -C opt-level=3`, min 5–7)
+
+| prog | L wall | M wall | M/L |
+|---|---|---|---|
+| p1_arith | 81,7 | 55,9 | **0,68** |
+| p2_mem | 16,1 | 41,0 | 2,51 |
+| p3_calls | 37,1 | 49,6 | 1,34 |
+| p4_simd | 55,1 | 60,2 | 1,10 |
+| p5_inline | 57,5 | 6,4 | **0,11** |
+| p6_scalar | 57,5 | 6,4 | **0,12** |
+| p7_branchy | 42,8 | 35,3 | **0,83** |
+| p8_minmax | 17,6 | 26,1 | 1,41 |
+| p9_u64f32 | 29,7 | 32,1 | 1,10 |
+
+Rakit unggul jauh di p1/p5/p6/p7 dan seimbang di p9; sisa gap p2/p3/p8 adalah
+kualitas codegen std (sort/hash, `core::fmt`, spill regalloc lane), bukan pass.
