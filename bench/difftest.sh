@@ -18,12 +18,17 @@ for src in "$ROOT"/bench/difftests/*.rs; do
   name=$(basename "$src" .rs); n=$((n+1))
   $LLVM  $TGT "$src" -o "$OUT/$name.L" 2>"$OUT/$name.L.err" || { echo "COMPILE-FAIL L $name"; fail=1; continue; }
   $RAKIT $TGT "$src" -o "$OUT/$name.M" 2>"$OUT/$name.M.err" || { echo "COMPILE-FAIL M $name"; sed -n '1,6p' "$OUT/$name.M.err"; fail=1; continue; }
-  lo=$("$OUT/$name.L" 2>&1); lc=$?
-  mo=$("$OUT/$name.M" 2>&1); mc=$?
-  if [ "$lo" != "$mo" ] || [ "$lc" != "$mc" ]; then
+  "$OUT/$name.L" >"$OUT/$name.L.out" 2>"$OUT/$name.L.rterr"; lc=$?
+  "$OUT/$name.M" >"$OUT/$name.M.out" 2>"$OUT/$name.M.rterr"; mc=$?
+  # Compare stdout and stderr byte-for-byte (no shell stripping of trailing
+  # newlines) and the exit code. Merging stderr into stdout or using `$(...)`
+  # would hide a stdout difference behind identical stderr or a dropped newline.
+  if ! cmp -s "$OUT/$name.L.out" "$OUT/$name.M.out" \
+     || ! cmp -s "$OUT/$name.L.rterr" "$OUT/$name.M.rterr" \
+     || [ "$lc" != "$mc" ]; then
     echo "MISMATCH $name (L exit=$lc, M exit=$mc)"
-    echo "  L: $(echo "$lo" | head -3 | tr '\n' '|')"
-    echo "  M: $(echo "$mo" | head -3 | tr '\n' '|')"
+    echo "  stdout diff:"; diff "$OUT/$name.L.out" "$OUT/$name.M.out" | head -6
+    echo "  stderr diff:"; diff "$OUT/$name.L.rterr" "$OUT/$name.M.rterr" | head -6
     fail=1
   fi
 done
