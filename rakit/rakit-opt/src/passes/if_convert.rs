@@ -14,10 +14,13 @@
 //! diamond adds blocks, so such a loop is left alone. Converting the diamond
 //! first turns the body into the single block the unroller needs.
 //!
-//! The rewrite is deliberately conservative: both arms must be single-
-//! predecessor, single-successor, side-effect-free blocks that end in a `jump`
-//! to the same join, carry no block parameters, and define no value that escapes
-//! them.
+//! The same rewrite covers `if cond { x = f(..) }` without an `else`, where the
+//! join is the branch's own else target: the phi merges `f(..)` with the value
+//! the head already holds, so it becomes `x = select(cond, f(..), x)`.
+//!
+//! The rewrite is deliberately conservative: the arm must be a single-
+//! predecessor, single-successor, side-effect-free block that ends in a `jump`
+//! to the join, carry no block parameters, and define no value that escapes it.
 
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 
@@ -58,6 +61,14 @@ fn is_speculatable(func: &ir::Function, inst: Inst) -> bool {
 /// non-constant — would cost more than the branch it replaces. A single
 /// instruction like `sqrt` or a constant-divisor remainder stays cheap.
 fn is_cheap_to_speculate(op: Opcode) -> bool {
+    let saturating = matches!(op, Opcode::FcvtToUintSat | Opcode::FcvtToSintSat);
+    if saturating && crate::tunables::if_convert_saturating() {
+        // Speculating this one costs a handful of ALU ops on the x86 backend
+        // (two `cvttsd2si` plus masking), and it is the guard of the common
+        // `acc ^= f as u64` shape: refusing it keeps the whole loop body
+        // branchy, which costs more than the sequence itself.
+        return true;
+    }
     !matches!(
         op,
         Opcode::FcvtToUintSat
@@ -192,6 +203,79 @@ fn arm_values_are_dead_outside(
     true
 }
 
+/// The value `arm` passes to the join, redirected to its clone. The map carries
+/// an entry for every alias of a cloned result, so `arm.value` is a direct key.
+fn arm_value(arm: &Arm, map: &FxHashMap<Value, Value>) -> Value {
+    *map.get(&arm.value).unwrap_or(&arm.value)
+}
+
+/// Clone `arm`'s body (minus its terminator) in front of `brif` and return the
+/// old-to-new value map.
+///
+/// Aliases of an arm's results are common (rakit emits `v6 -> v2` chains), and a
+/// cloned instruction that reads such an alias must be redirected to the clone
+/// too, or it would keep pointing at the original instruction about to be
+/// deleted.
+fn clone_arm_into_head(
+    func: &mut ir::Function,
+    brif: Inst,
+    arm: &Arm,
+) -> FxHashMap<Value, Value> {
+    let mut arm_results: FxHashSet<Value> = FxHashSet::default();
+    for inst in func.layout.block_insts(arm.block) {
+        if inst == arm.term {
+            continue;
+        }
+        arm_results.extend(func.dfg.inst_results(inst).iter().copied());
+    }
+    let mut alias_target: FxHashMap<Value, Value> = FxHashMap::default();
+    for v in func.dfg.values() {
+        let r = func.dfg.resolve_aliases(v);
+        if arm_results.contains(&r) {
+            alias_target.insert(v, r);
+        }
+    }
+
+    let mut map: FxHashMap<Value, Value> = FxHashMap::default();
+    for inst in func.layout.block_insts(arm.block).collect::<Vec<_>>() {
+        if inst == arm.term {
+            continue;
+        }
+        let mut data = func.dfg.insts[inst];
+        {
+            let mut value_lists = std::mem::take(&mut func.dfg.value_lists);
+            let mut jump_tables = std::mem::take(&mut func.dfg.jump_tables);
+            let mut exception_tables = std::mem::take(&mut func.dfg.exception_tables);
+            data.map_values(&mut value_lists, &mut jump_tables, &mut exception_tables, |v| {
+                let r = *alias_target.get(&v).unwrap_or(&v);
+                *map.get(&r).unwrap_or(&v)
+            });
+            func.dfg.value_lists = value_lists;
+            func.dfg.jump_tables = jump_tables;
+            func.dfg.exception_tables = exception_tables;
+        }
+        let ctrl_typevar = func.dfg.ctrl_typevar(inst);
+        let new_inst = func.dfg.make_inst(data);
+        func.dfg.make_inst_results(new_inst, ctrl_typevar);
+        let old_results = func.dfg.inst_results(inst).to_vec();
+        let new_results = func.dfg.inst_results(new_inst).to_vec();
+        for (o, n) in old_results.iter().zip(&new_results) {
+            map.insert(*o, *n);
+        }
+        func.layout.insert_inst(new_inst, brif);
+    }
+    // `arm.value` and the operands of later clones may name an alias of a
+    // cloned result rather than the result itself.
+    let mut aliased = map.clone();
+    for v in func.dfg.values() {
+        let r = func.dfg.resolve_aliases(v);
+        if let Some(&n) = map.get(&r) {
+            aliased.insert(v, n);
+        }
+    }
+    aliased
+}
+
 /// Returns whether any diamond was actually converted.
 pub fn run(func: &mut ir::Function, analyses: &mut crate::analyses::Analyses) -> bool {
     if !crate::tunables::if_convert_enabled() {
@@ -199,11 +283,110 @@ pub fn run(func: &mut ir::Function, analyses: &mut crate::analyses::Analyses) ->
     }
     // Convert to a fixed point: one rewrite can expose another.
     let mut changed = false;
-    while convert_one(func, analyses) {
+    while convert_one_sided(func, analyses) || convert_one(func, analyses) {
         changed = true;
         analyses.invalidate();
     }
     changed
+}
+
+
+/// Convert `if cond { x = f(..) }` -- no `else` -- into
+/// `x = select(cond, f(..), x)`.
+///
+/// The branch's else target *is* the join, so `convert_one` rejects the shape
+/// (it wants two distinct arms). The join's parameter is the phi merging the
+/// arm's value with the value the head already holds, so a select in the head
+/// computes exactly the same thing. This is the shape a bare `if` lowers to, and
+/// removing the branch is what lets the surrounding loop body become
+/// straight-line code.
+fn convert_one_sided(func: &mut ir::Function, analyses: &mut crate::analyses::Analyses) -> bool {
+    let cfg = analyses.cfg(func);
+    for head in func.layout.blocks().collect::<Vec<_>>() {
+        let Some(term) = func.layout.last_inst(head) else { continue };
+        let InstructionData::Brif { arg: cond, blocks: arms, .. } = func.dfg.insts[term] else {
+            continue;
+        };
+        let targets = [
+            arms[0].block(&func.dfg.value_lists),
+            arms[1].block(&func.dfg.value_lists),
+        ];
+        if targets[0] == targets[1] {
+            continue;
+        }
+        // `arm_is_then` records which branch runs the arm, because the select's
+        // operands follow the condition's polarity.
+        for (arm_is_then, arm_block, join_call) in [
+            (true, targets[0], arms[1]),
+            (false, targets[1], arms[0]),
+        ] {
+            let Some(arm_term) = single_jump(func, arm_block) else { continue };
+            let InstructionData::Jump { destination: arm_dest, .. } = func.dfg.insts[arm_term]
+            else {
+                continue;
+            };
+            let join = arm_dest.block(&func.dfg.value_lists);
+            if join != join_call.block(&func.dfg.value_lists) || join == head || join == arm_block
+            {
+                continue;
+            }
+            if func.dfg.num_block_params(join) != 1 {
+                continue;
+            }
+            let preds: Vec<Block> = cfg.pred_iter(join).map(|e| e.block).collect();
+            if preds.len() != 2 || !preds.contains(&head) || !preds.contains(&arm_block) {
+                continue;
+            }
+            let Some(arm) = analyze_arm(func, &cfg, arm_block, join) else { continue };
+            let arm_blocks: FxHashSet<Block> = [arm_block].into_iter().collect();
+            if defined_in(func, cond, &arm_blocks) || !arm_values_are_dead_outside(func, &arm, &arm_blocks) {
+                continue;
+            }
+            let else_args: Vec<ir::BlockArg> = join_call.args(&func.dfg.value_lists).collect();
+            let [ir::BlockArg::Value(else_val)] = else_args.as_slice() else {
+                continue;
+            };
+            if func.dfg.value_type(*else_val) != func.dfg.value_type(arm.value) {
+                continue;
+            }
+            rewrite_one_sided(func, term, cond, &arm, join, *else_val, arm_is_then);
+            return true;
+        }
+    }
+    false
+}
+
+/// Move the arm's instructions into the head, turn the branch into a `select`
+/// and jump to the join unconditionally.
+fn rewrite_one_sided(
+    func: &mut ir::Function,
+    brif: Inst,
+    cond: Value,
+    arm: &Arm,
+    join: Block,
+    else_val: Value,
+    arm_is_then: bool,
+) {
+    let map = clone_arm_into_head(func, brif, arm);
+    let arm_val = arm_value(arm, &map);
+    let (t, f) = if arm_is_then {
+        (arm_val, else_val)
+    } else {
+        (else_val, arm_val)
+    };
+    let select = {
+        let mut pos = FuncCursor::new(func);
+        pos.goto_inst(brif);
+        pos.ins().select(cond, t, f)
+    };
+
+    let mut pool = std::mem::take(&mut func.dfg.value_lists);
+    func.dfg.insts[brif] = InstructionData::Jump {
+        opcode: Opcode::Jump,
+        destination: ir::BlockCall::new(join, [ir::BlockArg::Value(select)], &mut pool),
+    };
+    func.dfg.value_lists = pool;
+    func.layout.remove_block_and_insts(arm.block);
 }
 
 /// Find and rewrite a single convertible diamond, returning whether it changed
@@ -273,64 +456,10 @@ fn rewrite(
     else_arm: &Arm,
     join: Block,
 ) {
-    // Values defined by the arms' instructions. Aliases of these values are
-    // common (rakit emits `v6 -> v2` chains), and a cloned instruction that
-    // reads such an alias must be redirected to the clone too, or it would keep
-    // pointing at the original instruction we are about to delete.
-    let mut arm_results: FxHashSet<Value> = FxHashSet::default();
-    for arm in [then_arm, else_arm] {
-        for inst in func.layout.block_insts(arm.block) {
-            if inst == arm.term {
-                continue;
-            }
-            arm_results.extend(func.dfg.inst_results(inst).iter().copied());
-        }
-    }
-    let mut alias_target: FxHashMap<Value, Value> = FxHashMap::default();
-    for v in func.dfg.values() {
-        let r = func.dfg.resolve_aliases(v);
-        if arm_results.contains(&r) {
-            alias_target.insert(v, r);
-        }
-    }
-
-    // Clone each arm's body (minus the terminator) in front of the `brif`,
-    // remapping the values the earlier clones produced.
-    let mut map: FxHashMap<Value, Value> = FxHashMap::default();
-    for arm in [then_arm, else_arm] {
-        for inst in func.layout.block_insts(arm.block).collect::<Vec<_>>() {
-            if inst == arm.term {
-                continue;
-            }
-            let mut data = func.dfg.insts[inst];
-            {
-                let mut value_lists = std::mem::take(&mut func.dfg.value_lists);
-                let mut jump_tables = std::mem::take(&mut func.dfg.jump_tables);
-                let mut exception_tables = std::mem::take(&mut func.dfg.exception_tables);
-                data.map_values(&mut value_lists, &mut jump_tables, &mut exception_tables, |v| {
-                    let r = *alias_target.get(&v).unwrap_or(&v);
-                    *map.get(&r).unwrap_or(&v)
-                });
-                func.dfg.value_lists = value_lists;
-                func.dfg.jump_tables = jump_tables;
-                func.dfg.exception_tables = exception_tables;
-            }
-            let ctrl_typevar = func.dfg.ctrl_typevar(inst);
-            let new_inst = func.dfg.make_inst(data);
-            func.dfg.make_inst_results(new_inst, ctrl_typevar);
-            let old_results = func.dfg.inst_results(inst).to_vec();
-            let new_results = func.dfg.inst_results(new_inst).to_vec();
-            for (o, n) in old_results.iter().zip(&new_results) {
-                map.insert(*o, *n);
-            }
-            func.layout.insert_inst(new_inst, brif);
-        }
-    }
-
-    let then_src = *alias_target.get(&then_arm.value).unwrap_or(&then_arm.value);
-    let else_src = *alias_target.get(&else_arm.value).unwrap_or(&else_arm.value);
-    let then_val = *map.get(&then_src).unwrap_or(&then_arm.value);
-    let else_val = *map.get(&else_src).unwrap_or(&else_arm.value);
+    let then_map = clone_arm_into_head(func, brif, then_arm);
+    let else_map = clone_arm_into_head(func, brif, else_arm);
+    let then_val = arm_value(then_arm, &then_map);
+    let else_val = arm_value(else_arm, &else_map);
 
     // `select cond, then_val, else_val`, placed in front of the branch.
     let select = {

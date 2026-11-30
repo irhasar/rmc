@@ -1,3 +1,29 @@
+## Session (2026-11-24, branch `rakit-exp16`) — if-conversion of bare `if`, p1 1.25x -> 0.69x
+
+- **`convert_one_sided`** (`rakit-opt/src/passes/if_convert.rs`): `if cond { x = f(..) }`
+  with no `else` lowers to `brif cond, arm, join` where the else target *is* the
+  join, so the diamond matcher rejected it. The join's parameter is the phi
+  merging the arm's value with the value the head already holds, so the shape
+  becomes `x = select(cond, f(..), x)` in the head. Tried before the two-arm
+  matcher; the driver runs both to a fixpoint.
+- **Saturating conversions are speculatable again** (`RAKIT_NO_IFCONV_SAT` off):
+  the cost model rejected `FcvtToUintSat`, which is exactly the guard of the
+  common `acc ^= f as u64` arm. On x86 it is two `cvttsd2si` plus masking; the
+  branch it replaces is data-dependent and mispredicts. A/B on p1: with both
+  knobs off 100.7 ms, with the saturating allowance 54.7 ms.
+- **`merge_blocks` now substitutes block parameters**: a join reached by a
+  single `jump` may carry args (the select from if-conversion), each aliased to
+  the argument (`change_to_alias`), so the body fuses into one block.
+- **`CLONE_MAX_INSTS` 24 -> 32 and `nop`s no longer count** (DCE leaves them).
+- **p1_arith 100 -> 57 ms** (LLVM 82): the `if acc % 7 == 0` branch becomes a
+  `select`, so rakit now beats LLVM by 30% there. p-suite A/B (new / no-sat /
+  no-ifconv): p1 54.7/100.7/100.7, p2 38.6/39.3/42.0, others within noise.
+- **Verification:** `./y.sh build` 0; `./y.sh test --sysroot rakit` 65 suites /
+  25,368 passed / 0 failed; `regressions.sh` all fixtures pass, including the new
+  `t_ifconv_one_sided` (output vs LLVM plus "`RAKIT_NO_IFCONV` must change the
+  binary", since a branch-to-select swap has no byte-level marker);
+  `allaxes.sh` 45 rows all `ok`.
+
 ## Session (2026-11-24, branch `rakit-exp16`) — block merge + clone unroll (on by default)
 
 - **`merge_blocks`** (`rakit-opt/src/passes/unroll.rs`, off with `RAKIT_NO_MERGE`):

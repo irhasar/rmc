@@ -172,6 +172,15 @@ pub fn atom_enabled() -> bool {
     *V.get_or_init(|| !flag("RAKIT_NO_ATOM"))
 }
 
+/// Whether if-conversion may speculate a saturating float conversion
+/// (`RAKIT_NO_IFCONV_SAT` disables). It is a handful of ALU ops on x86 and it
+/// guards the common `acc ^= f as u64` arm; refusing it keeps the loop body
+/// branchy.
+pub fn if_convert_saturating() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| !flag("RAKIT_NO_IFCONV_SAT"))
+}
+
 /// Whether the unroller may clone the loop body (`RAKIT_NO_UNROLL_CLONE` off).
 pub fn unroll_clone() -> bool {
     static V: OnceLock<bool> = OnceLock::new();

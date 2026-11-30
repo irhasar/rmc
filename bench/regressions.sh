@@ -67,6 +67,7 @@ tail 6121779849389533154
 u8 2907005038580616411'
 check t_vectorize_unit 'unit 12776226417588255163'
 check t_unroll_clone 'clone 29814127.79270214'
+check t_ifconv_one_sided 'one-sided 4603613059335009628 707.1066044098301'
 check t_vectorize_guard 'guard 17715399688492003866 tail4=true'
 check t_vectorize_dyn $'dyn 12776226417588255163 n=1000
 zero 12342691297999224719 unchanged=true
@@ -740,6 +741,20 @@ for fx in t_vectorize_unit t_vectorize_guard t_vectorize_dyn t_vectorize_multi; 
         echo "[regression] $fx: objdump unavailable, skipping SIMD assertion" >&2
     fi
 done
+
+# If-conversion of a bare `if` (no `else`) has no stable byte-level marker: the
+# rewrite is a branch-to-select swap and the output is identical either way. So
+# assert that it fires (the kill switch must change the binary) and rely on the
+# output check above plus the compiler suite for correctness.
+if ! env -u RAKIT_HOST_LLVM RAKIT_NO_IFCONV=1 "$ROOT/rakit/dist/bin/rustc-rakit" \
+    --target "$TARGET" -C opt-level=3 "$BENCH/tests/t_ifconv_one_sided.rs" \
+    -o "$TMP/t_ifconv_one_sided_noifconv" --edition 2021 >"$TMP/t_ifconv_one_sided_noifconv.compile" 2>&1; then
+    echo "[regression] t_ifconv_one_sided NO_IFCONV=1: compile failed" >&2
+    fail=1
+elif cmp -s "$TMP/t_ifconv_one_sided_M" "$TMP/t_ifconv_one_sided_noifconv"; then
+    echo "[regression] t_ifconv_one_sided: RAKIT_NO_IFCONV changed nothing (pass did not fire)" >&2
+    fail=1
+fi
 
 # A pure-compute loop must be cloned: the wide path holds one `sqrtsd` per copy
 # plus the single-step fallback, so fewer than four means the clone path stopped

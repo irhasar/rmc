@@ -56,7 +56,7 @@ pub const CLONE_FACTOR: u64 = 4;
 /// Widest loop body the clone path will copy. Every copy is real code, so a body
 /// that is already large would cost more in I-cache than the amortized branches
 /// save.
-pub const CLONE_MAX_INSTS: usize = 24;
+pub const CLONE_MAX_INSTS: usize = 32;
 
 /// Partial factor for a loop whose forcing term is a recomputable atom (`i | 1`).
 /// Rebuilding each atom per step costs O(factor^2) multiplies, so a large factor
@@ -99,12 +99,15 @@ struct Plan {
     delta: u64,
 }
 
-/// Fuse a block into its unique predecessor when the edge between them is an
-/// argument-free `jump` and the block takes no parameters. The frontend splits a
-/// straight-line sequence across MIR basic blocks, so a loop body routinely
-/// arrives as two blocks with a plain jump between them; every loop analysis
-/// below wants one block per body, and the fused shape also lets the backend lay
-/// the body out without the extra edge.
+/// Fuse a block into its unique predecessor when the edge between them is a
+/// `jump`. The frontend splits a straight-line sequence across MIR basic blocks,
+/// so a loop body routinely arrives as two blocks with a plain jump between
+/// them; every loop analysis below wants one block per body, and the fused shape
+/// also lets the backend lay the body out without the extra edge.
+///
+/// A block reached by this single edge may carry parameters (a join after
+/// if-conversion still has one); each is aliased to the argument the edge passes,
+/// which keeps every use valid once the block is gone.
 fn merge_blocks(func: &mut ir::Function) {
     loop {
         let mut merged = false;
@@ -125,9 +128,27 @@ fn merge_blocks(func: &mut ir::Function) {
             let ir::InstructionData::Jump { destination, .. } = &func.dfg.insts[pterm] else {
                 continue;
             };
-            if destination.block(&func.dfg.value_lists) != block
-                || destination.args(&func.dfg.value_lists).next().is_some()
-            {
+            if destination.block(&func.dfg.value_lists) != block {
+                continue;
+            }
+            let args: Vec<ir::BlockArg> = destination.args(&func.dfg.value_lists).collect();
+            let params: Vec<Value> = func.dfg.block_params(block).to_vec();
+            if args.len() != params.len() {
+                continue;
+            }
+            let mut substitutable = true;
+            for (param, arg) in params.iter().zip(&args) {
+                let Some(value) = arg.as_value() else {
+                    substitutable = false;
+                    break;
+                };
+                if func.dfg.value_type(value) != func.dfg.value_type(*param) {
+                    substitutable = false;
+                    break;
+                }
+                func.dfg.change_to_alias(*param, value);
+            }
+            if !substitutable {
                 continue;
             }
             for inst in func.layout.block_insts(block).collect::<Vec<_>>() {
@@ -1815,9 +1836,13 @@ fn clone_allowed(func: &ir::Function, plan: &Plan) -> bool {
     })
 }
 
-/// Instruction count of the loop body, including its terminator.
+/// Real instruction count of the loop body. `nop` results are what DCE leaves
+/// behind and cost nothing, so they must not count against the clone cap.
 fn body_len(func: &ir::Function, plan: &Plan) -> usize {
-    func.layout.block_insts(plan.body).count()
+    func.layout
+        .block_insts(plan.body)
+        .filter(|&inst| func.dfg.insts[inst].opcode() != Opcode::Nop)
+        .count()
 }
 
 /// The values passed back to the header, in parameter order.
