@@ -1,3 +1,9 @@
+## Session (2026-11-30, `rakit-exp16`) — `RAKIT_MODE=debug` build-speed ceiling
+- **The build is dominated by components shared with upstream cg_clif (U).** `-Z time-passes` on p2: link ~40 ms (34%), codegen ~33 ms (28%), monomorphization ~25 ms (21%), backend passes (egraph/regalloc/emit) ~20 ms (17%). M_debug and U have near-identical breakdowns, so the rakit-reducible part is only the ~17% backend.
+- **Landed**: debug mode also sets `opt_level=none` (skips the Cranelift egraph/LICM) — build 0.993× U, runtime 0.486× U, size 0.70×. `RAKIT_FASTALLOC=1` (opt-in) uses the single-pass allocator for a further ~0.7% build at ~33% runtime cost.
+- **Linker lever is a DEAD END — do not retry.** mold is not installable (no root). `rust-lld` (bundled) builds ~13% faster but produces **broken binaries**: `rust-lld: cannot find entry symbol _start`, because the crt objects (`Scrt1.o`/`crti.o`/`crtbeginS.o`/`crtendS.o`/`crtn.o`) are supplied by `cc` (gcc), not rustc — and rustc's `-Clink-arg` only appends *after* the objects, so the pre-crt can't be placed. Neither `-Clinker-flavor=ld.lld` nor `-Clink-self-contained=-linker` fixes it, and `-Zlink-self-contained` is unknown. So any non-cc linker needs explicit crt placement the driver can't provide.
+- **Consequence**: "beat U far on build" is not reachable — the link (biggest) can't be sped up without mold, and the front-end/monomorphization are shared. The debug mode's genuine wins are runtime (1.9×) and size (−30%), with build at 0.993× (barely beats U) and a large win vs *release* (skipping the rakit passes: p2 206→126 ms, −39%).
+
 ## Session (2026-11-30, `rakit-exp16`) — `RAKIT_MODE=release|debug` build/runtime profiles
 - **Feature (committed `b5ffc52`)**: a `RAKIT_MODE` selector trading build time against runtime.
   - `release` (default, unchanged): full Rakit pass pipeline + inliner = the tuned max-runtime config.
