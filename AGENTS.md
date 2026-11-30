@@ -1,3 +1,24 @@
+## Session (2026-11-24, reduction vectorization attempt) — chain fixed, still rejected
+- Shape of `for i in 0..n { t ^= c[i] }` (from `--emit=llvm-ir`, `<out>.rakit/`):
+  `block2(v3: i64, v73: i32)` header `icmp ult v3, 4e6` -> `brif block6`;
+  `block6` bounds check `icmp ult v3, len` -> `brif block8 / block9(cold panic)`;
+  `block8` body `v172 = ishl v3, 2; v68 = iadd v18, v172; v69 = load.i32 notrap;
+  v174 = iadd v3, 1; v71 = bxor v73, v69`. So the body is a **two-block chain**.
+- `match_reduction` required the body to be the header's *direct* successor.
+  Rewriting it to walk `body_chain_checked(func, s0, h)` (as the map path does),
+  scanning every chain block for effects and use counts, does find the chain
+  (`red block2 (insts=289): chain=[block6, block8]`) **but no plan is produced
+  and main still has zero vector instructions** (indexed loop stays 3.7 ms vs
+  LLVM 0.27). Reverted: no measurable effect, so it is not worth the risk.
+- Remaining gate is between the chain walk and the address match: the candidates
+  are `header_is_pure`, `icmp_parts` on the header condition, the `i+1` step
+  check (`iconst_i64` on a hoisted `v173 = 1`), the `acc2` op check, or
+  `base_and_off` on `iadd(v18, ishl(v3,2))`. Trace recipe: print
+  `dfg.num_insts()` with each `vdbg!` (every function has a `block0`, so the
+  current messages cannot be attributed), then bisect the ~15 `return None`s.
+- Cost/benefit reminder: p4's fold loop is 2.4 ms of a 63 ms program; the same
+  pattern is worth 5-14x wherever it appears, but it is one loop per program.
+
 ## Session (2026-11-24, p4 sections) — the `fold` loop is the vectorizer's blind spot
 Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
 
