@@ -6458,3 +6458,8 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   region is reported; a value used only inside is not). `cargo test --lib
   vectorize` -> 2 passed. Still to add: a matcher-level fixture asserting
   `do_vectorize` declines a rotated reduction whose exit reads `acc2` directly.
+- **Finding 3 closed** (`6073ebf`): `rot_tests` adds a baseline rotated sum
+  (`entry -> h(i,acc) -> b -> brif(i2!=n) -> h / exit(x)`) that must match, and
+  the same shape whose `exit` reads `acc2` directly that must be rejected. The
+  baseline proves the fixture is matchable, so the rejection is not vacuous.
+  `cargo test --lib vectorize` -> 4 passed.
