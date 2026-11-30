@@ -142,6 +142,24 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, p9 loop + non-PIE) — one dead end, one shared effect
+- p9's hot loop (`main` at opt-level 3) is:
+  `xorps; cvtsi2ss i; mov i->rbx; mov sinf@GOT(%rip),%rax; call *%rax;
+   mov 0x8(%rsp),%rax (a.ptr); mov 0x10(%rsp),%rsi (a.len); cmp/jae;
+   movss %xmm0,(%rax,%rdi,4); add $1; jmp`.
+  The two `%rsp` reloads are **CLIF loads that LICM refused to hoist**, not
+  regalloc spills: the `Vec` header slot escapes into the `vec![]` sret call, so
+  `licm.rs`'s `call_may_write = loop_has_call && escapes.contains(&s)` blocks
+  hoisting once the loop itself contains the `sinf` call. Relaxing that needs
+  real escape analysis (an sret pointer handed to a callee *before* the loop
+  could have been stored globally), so it is not a one-line change.
+- `-C relocation-model=static` looked like a **-8.7%** win on p3 (54.0 -> 49.3,
+  stable over 3 interleaved rounds). It is not: rakit ignores the relocation
+  model for codegen (`is_pic` is set from `jit` only, and main's disassembly is
+  identical), the effect is **link-time**, and **LLVM gains the same amount**
+  (40.7 -> 36.9 with `-no-pie`). So it is a build-configuration effect that
+  applies to both backends - never count it as a rakit win, and if the harness
+  ever switches to non-PIE it must switch all three backends.
 ## Session (2026-11-24, regalloc2 vendored + heuristic experiments) — neutral
 - **Vendored `regalloc2` 0.15.3** at `rakit/vendor/regalloc2-0.15.3` (copied
   from the cargo registry cache, same version the lockfile pinned) and wired
