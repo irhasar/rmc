@@ -653,6 +653,20 @@ fn address_info(func: &Function) -> AddressInfo {
                     // store whose provenance the analysis lost may reach it.
                     escapes_now(&kept, &mut escapes_to_memory);
                 }
+                // A call may return one of its pointer arguments (or a pointer
+                // derived from one), so a result of a call that received a stack
+                // address may point into the same slot. Taint the results so a
+                // later store through one blocks hoisting of that slot's loads
+                // (a store through the result is opaque to `addr_base`).
+                if op.is_call() && !kept.is_empty() {
+                    for &r in func.dfg.inst_results(inst) {
+                        for slot in kept.iter().copied() {
+                            let before = points_into.get(&r).map_or(0, |s| s.len());
+                            taint(r, slot, &mut points_into);
+                            changed |= points_into.get(&r).map_or(0, |s| s.len()) != before;
+                        }
+                    }
+                }
                 continue;
             }
             if op.is_branch() {
@@ -1307,6 +1321,80 @@ mod tests {
             func.layout.inst_block(load),
             Some(body),
             "a load from a slot whose address a pre-loop call kept was hoisted"
+        );
+    }
+
+    /// A pre-loop call that *returns* one of its pointer arguments. A store
+    /// through the returned alias inside the loop is opaque to `addr_base`, but
+    /// it still writes the slot, so the slot's load must not be hoisted — even
+    /// though the loop makes no call and the address was never stored to memory.
+    #[test]
+    fn licm_keeps_a_load_when_a_pre_loop_call_returns_its_address() {
+        use crate::ir::immediates::Offset32;
+        use crate::ir::{
+            AbiParam, ExtFuncData, ExternalName, MemFlagsData, Signature, StackSlotData,
+            StackSlotKind, UserExternalName,
+        };
+
+        let mut func = Function::new();
+        let slot = func.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            8u32,
+            0,
+        ));
+        // `pass(*mut u64) -> *mut u64` returns its argument.
+        let mut pass_sig = Signature::new(func.signature.call_conv);
+        pass_sig.params.push(AbiParam::new(I64));
+        pass_sig.returns.push(AbiParam::new(I64));
+        let pass_sig = func.import_signature(pass_sig);
+        let pass_name = func.declare_imported_user_function(UserExternalName::new(0, 0));
+        let pass = func.import_function(ExtFuncData {
+            name: ExternalName::user(pass_name),
+            signature: pass_sig,
+            colocated: false,
+            patchable: false,
+        });
+
+        let entry = func.dfg.make_block();
+        let header = func.dfg.make_block();
+        let body = func.dfg.make_block();
+        let exit = func.dfg.make_block();
+        let flags = MemFlagsData::new().with_notrap();
+        let mut cur = FuncCursor::new(&mut func);
+
+        cur.insert_block(entry);
+        let addr = cur.ins().stack_addr(I64, slot, 0);
+        let zero = cur.ins().iconst(I64, 0);
+        let one = cur.ins().iconst(I64, 1);
+        cur.ins().store(flags, zero, addr, Offset32::new(0));
+        let call = cur.ins().call(pass, &[addr]);
+        let alias = cur.func.dfg.inst_results(call)[0];
+        cur.ins().jump(header, &[]);
+
+        cur.insert_block(header);
+        let cond = cur.ins().iconst(I32, 1);
+        cur.ins().brif(cond, body, &[], exit, &[]);
+
+        cur.insert_block(body);
+        let load = cur.ins().load(I64, flags, addr, Offset32::new(0));
+        // Store through the call-returned alias: opaque address, same slot.
+        cur.ins().store(flags, one, alias, Offset32::new(0));
+        let _ = cur.ins().iadd(load, one);
+        cur.ins().jump(header, &[]);
+
+        cur.insert_block(exit);
+        cur.ins().return_(&[]);
+        drop(cur);
+        let load = func.dfg.value_def(load).inst().expect("load result");
+
+        verify(&func);
+        assert!(ssa_dominates(&func), "input CFG should already be SSA-dominant");
+        do_licm(&mut func);
+
+        assert_eq!(
+            func.layout.inst_block(load),
+            Some(body),
+            "a load from a slot written through a pre-loop call's returned alias was hoisted"
         );
     }
 

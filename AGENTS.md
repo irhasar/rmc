@@ -6429,3 +6429,12 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   rot path's narrower `acc2`-only check that used `arguments()` and missed branch
   args. Reject-only: cannot miscompile. Verified no over-rejection (usum emits
   `paddd`, qsum `paddq`, fold still matches, 0 escapes rejections); difftest 14 OK.
+
+### licm done — call-returned stack alias
+- `address_info` seeded `points_into` only from `stack_addr`, so a call that
+  *returns* one of its pointer arguments produced an untracked alias; a store
+  through it in the loop was opaque to `addr_base` yet didn't block hoisting the
+  slot's load. Now a call's results are tainted with its argument slots, so such
+  a store lands in `store_bases` and vetoes the hoist.
+- New unit test `licm_keeps_a_load_when_a_pre_loop_call_returns_its_address`
+  (fails without the fix). All 9 licm tests pass; difftest 14 OK.
