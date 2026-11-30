@@ -29,23 +29,41 @@ impl Pass for BlockMemForwardPass {
     }
 
     fn run(&mut self, pctx: &mut PassCtx<'_>) -> bool {
-        let func = &mut pctx.ctx.func;
-        let blocks: Vec<ir::Block> = func.layout.blocks().collect();
+        // Predecessor and reverse-postorder are read-only facts about the CFG, so
+        // compute them before the mutation loop borrows the function mutably.
+        let (preds, rpo) = {
+            let func = &pctx.ctx.func;
+            predecessors_and_rpo(func)
+        };
+
+        let mut exit_facts: std::collections::HashMap<ir::Block, Facts> =
+            std::collections::HashMap::new();
         let mut changed = false;
-        for block in blocks {
-            changed |= forward_block(func, block);
+        for block in rpo {
+            // A fact holds at a block's entry only when its single predecessor has
+            // already been processed (a forward edge). A loop header has either
+            // several predecessors or only a back-edge one, so it starts empty and
+            // reloads — the loop-carried case needs a fixpoint this pass does not do.
+            let entry = match preds.get(&block).map(|p| p.as_slice()) {
+                Some([only]) => exit_facts.get(only).cloned().unwrap_or_default(),
+                _ => Facts::new(),
+            };
+            let (exit, n) = forward_block(&mut pctx.ctx.func, block, entry);
+            exit_facts.insert(block, exit);
+            changed |= n > 0;
         }
         changed
     }
 }
 
-/// A known value at an exact location: `(address value, byte offset, type)`.
+/// Known values at exact locations: `(address value, byte offset, type)`.
 type Loc = (ir::Value, i64, ir::Type);
+type Facts = Vec<(Loc, ir::Value)>;
 
-fn forward_block(func: &mut ir::Function, block: ir::Block) -> bool {
-    let mut known: Vec<(Loc, ir::Value)> = Vec::new();
+fn forward_block(func: &mut ir::Function, block: ir::Block, entry: Facts) -> (Facts, usize) {
+    let mut known: Facts = entry;
     let insts: Vec<ir::Inst> = func.layout.block_insts(block).collect();
-    let mut changed = false;
+    let mut forwards = 0usize;
 
     for inst in insts {
         let opcode = func.dfg.insts[inst].opcode();
@@ -92,7 +110,7 @@ fn forward_block(func: &mut ir::Function, block: ir::Block) -> bool {
                     func.dfg.detach_inst_results(inst);
                     func.dfg.change_to_alias(result, v);
                     func.layout.remove_inst(inst);
-                    changed = true;
+                    forwards += 1;
                 }
                 continue;
             }
@@ -120,7 +138,7 @@ fn forward_block(func: &mut ir::Function, block: ir::Block) -> bool {
         }
     }
 
-    changed
+    (known, forwards)
 }
 
 /// Whether a byte range `[o, o+sz)` overlaps `[off, off+size)`.
@@ -163,6 +181,67 @@ fn const_i64(func: &ir::Function, v: ir::Value) -> Option<i64> {
         InstructionData::UnaryImm { opcode: Opcode::Iconst, imm, .. } => Some(imm.bits()),
         _ => None,
     }
+}
+
+/// Predecessor lists and reverse-postorder for the CFG.
+fn predecessors_and_rpo(
+    func: &ir::Function,
+) -> (
+    std::collections::HashMap<ir::Block, Vec<ir::Block>>,
+    Vec<ir::Block>,
+) {
+    use std::collections::{HashMap, HashSet};
+    let blocks: Vec<ir::Block> = func.layout.blocks().collect();
+    let mut preds: HashMap<ir::Block, Vec<ir::Block>> = HashMap::new();
+    for &b in &blocks {
+        preds.entry(b).or_default();
+    }
+    for &b in &blocks {
+        for succ in block_successors(func, b) {
+            preds.entry(succ).or_default().push(b);
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut post = Vec::new();
+    if let Some(entry) = blocks.first().copied() {
+        let mut stack = vec![(entry, false)];
+        while let Some((b, done)) = stack.pop() {
+            if done {
+                post.push(b);
+                continue;
+            }
+            if !visited.insert(b) {
+                continue;
+            }
+            stack.push((b, true));
+            for succ in block_successors(func, b) {
+                if !visited.contains(&succ) {
+                    stack.push((succ, false));
+                }
+            }
+        }
+    }
+    post.reverse();
+    for &b in &blocks {
+        if !visited.contains(&b) {
+            post.push(b);
+        }
+    }
+    (preds, post)
+}
+
+fn block_successors(func: &ir::Function, block: ir::Block) -> Vec<ir::Block> {
+    let mut out = Vec::new();
+    let Some(term) = func.layout.last_inst(block) else {
+        return out;
+    };
+    for dest in func.dfg.insts[term]
+        .branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables)
+    {
+        out.push(dest.block(&func.dfg.value_lists));
+    }
+    out
 }
 
 fn clobbers_memory(opcode: Opcode) -> bool {

@@ -99,6 +99,23 @@ lane type; packed-mnemonic assertions in `regressions.sh`). **h_simd 1.29 →
 1.10 → 1.06. The `_mm_*` bodies are now small enough to inline, so
 `pmullw`/`paddw` appear directly in the caller.
 
+**Root cause of the p2/h_mem std gap, located exactly** (this session). The
+SipHash round loop (`core::hash::sip::Hasher::write`) reloads all four state
+words from `v0+0/+8/+16/+24` every round, even though each was just stored:
+`v116 = load v0` right after `store v109, v0`, `v122 = load v0+8` right after
+`store v112, v0+8`, etc. Those are redundant and *should* forward. They do not
+because the vendored egraph alias analysis
+(`vendor/rakit-codegen/src/alias_analysis.rs`, `process_inst`) tracks
+`last_store` **per alias region (per base address)**, not per offset: a store to
+`v0+0` resets the region's `last_store`, so a later `load v0+16` sees a
+`MemoryLoc` whose `last_store` is the `v0+0` store → different `offset` → no
+match in `mem_values`. The same mechanism defeats the partition's redundant
+`load v33+16` after `store v33` (block36). So the lever is **finer-grained
+`last_store` (per region+offset, with overlap handling)** or **mem2reg/SROA to
+promote the `&mut` state to block parameters** — both are core changes that can
+only be validated by rebuilding std (which compiles itself with the pass), so
+they are multi-session work, not a safe drop-in.
+
 **Negative / not changed:**
 - The fold loop is not unrolled 2x; the remaining 0.2 ms is loop overhead, not
   worth the extra code.
