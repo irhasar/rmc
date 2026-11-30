@@ -74,6 +74,25 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, rbp is already free) — the frame pointer is NOT the lever
+- The vendored x64 backend **already implements frame-pointer omission**:
+  `compute_frame_layout` sets `needs_frame_pointer = preserve_frame_pointers()
+  || incoming_args_size > 0 || tail_args_size > 0`, `setup_area_size` is 8
+  (not 16) when omitted with a compensating +8 in `fixed_frame_storage_size`,
+  and `gen_prologue_frame_setup` / `gen_epilogue_frame_restore` return early
+  when `!frame_layout.has_frame_pointer()`.
+- It is live: `-C force-frame-pointers=no` (the default) yields 1496 functions
+  with `mov %rsp,%rbp` in a hello-world+std binary and `=yes` yields 1511, so
+  the flag reaches the user crate. **`main` of p8 and of the xor-reduction test
+  has no frame pointer and never touches `%rbp`** - the register is already
+  allocatable.
+- Therefore the earlier "free rbp for one more register" plan is dead: the
+  spills in p8/p2 are genuine pressure against the ~14 allocatable GP registers.
+  Do not spend another session on the ABI. The only remaining allocator lever is
+  patching regalloc2 itself (vendoring it first), which is a multi-session job.
+- p8's main uses r12/r10/r14/rax/r13/r15/rdi/rcx with 40 `(%rsp)` references, so
+  the 6-lane LCG loop is spilling 2-3 values; that is the whole p8 gap.
+
 ## Session (2026-11-24, regalloc instrumentation) — where the spills are
 - New knob `RAKIT_REGALLOC_DEBUG=1` (vendored `src/machinst/compile.rs`, flag
   cached in a `OnceLock`): prints, per function that spills,
