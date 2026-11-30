@@ -1,3 +1,24 @@
+## Session (2026-11-24, reduction extra params, probe 2) — gate is `base_and_off`
+- Instrumented `match_reduction` end to end on `/tmp/red3.rs` (two indexed xor
+  reductions, the second one `u ^= c[i] ^ 1` so they cannot be fused):
+  - first loop header `block2` `[i64, i32]` -> `red-MATCH extras=0` (vectorized);
+  - second loop header `block3` `[i64, i32, i32]` (3 params: `i`, `t`, `u` - the
+    first loop's result is live across it), chain `[block10, block12]`, and the
+    matcher returns **silently**: every marked `return None` (32 of them, plus
+    the G1-G4 `?` gates for the chain walk, `icmp_parts`, the step and the load
+    address) is passed, so the rejection is a `?` that was not instrumented.
+    The only remaining ones are `base_and_off(...)?` and `chain.last()?`; the
+    chain is non-empty, so **`base_and_off` on `iadd(v51, ishl(v6, 2))` is the
+    gate** (the same shape `iadd(v18, ishl(v3, 2))` that the first loop passes).
+- Note `[vec] chain: block11 brif is not a bounds check` is the *ambiguity*
+  probe on the exit block, not a rejection - do not chase it.
+- Next step: print inside `base_and_off` (base/offset/shift/`defined_outside`
+  results) for both loops and diff. Both have a hoisted `iconst 2` shift and a
+  `Vec` ptr base, so the difference is probably which block defines the base or
+  whether the extra param breaks the `defined_outside(..., h, b)` check (the
+  chain latch is `block12`, the base is defined before `block3`).
+- Tree state: the `Extra` support and all instrumentation are reverted again;
+  only the landed chain patch (80a93b7) is in the tree.
 ## Session (2026-11-24, reduction extra params) — second gate still unknown
 - Re-applied the `Extra { params, init }` half (threading loop-invariant header
   params through the generated vector header/body/reduction blocks) on top of
