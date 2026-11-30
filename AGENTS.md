@@ -142,6 +142,25 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, regalloc2 vendored + heuristic experiments) — neutral
+- **Vendored `regalloc2` 0.15.3** at `rakit/vendor/regalloc2-0.15.3` (copied
+  from the cargo registry cache, same version the lockfile pinned) and wired
+  through `vendor/rakit-codegen/Cargo.toml` (`[dependencies.regalloc2] path =
+  "../regalloc2-0.15.3"` instead of `version = "0.15.2"`). Builds clean, so the
+  allocator is now patchable.
+- Two heuristics tried on p2/p8/p9, both **rejected**:
+  - `spill_weight_from_constraint` hot-loop factor 4 -> 8
+    (`src/ion/liveranges.rs`): p8 21 -> **23.4 ms** (worse), p2/p9 flat.
+  - `MAX_ATTEMPTS` 10 -> 32/64 (`src/ion/spill.rs`): looked like p2 41.1 ->
+    40.0 and p9 33 -> 31.4, but an **interleaved A/B (7 reps x 3 rounds,
+    baseline vs variant binaries)** gives p2 min 39.9-40.0 vs 39.9-40.3 - no
+    difference. Reverted to 10.
+- Lesson (again, and it cost two builds): on this box a single 5-rep run can
+  differ by 1.5 ms from the truth. Always keep both binaries and interleave.
+- Conclusion: Ion's weights are not what limits p2; the five spilling functions
+  (10-15 spillslots, up to 183 edits) need **fewer live values at the CLIF
+  level**, i.e. a rakit-opt pass that rematerialises instead of carrying values
+  across the closure calls in `partition_*`, not a regalloc knob.
 ## Session (2026-11-24, p2 regalloc data) — knobs are exhausted
 - `RAKIT_REGALLOC_DEBUG=1` on `p2_mem` reports only **16 functions** (the rest
   allocate cleanly). Worst: `User(index=73)` 15 spillslots/66 edits,
