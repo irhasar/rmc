@@ -48,6 +48,27 @@ pub fn enabled() -> bool {
     }
 }
 
+/// Whether to trace match decisions (`RAKIT_VEC_DEBUG`).
+fn debug_enabled() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static DBG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *DBG.get_or_init(|| std::env::var_os("RAKIT_VEC_DEBUG").is_some())
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        false
+    }
+}
+
+macro_rules! vdbg {
+    ($($t:tt)*) => {
+        if debug_enabled() {
+            std::eprintln!("[vec] {}", format_args!($($t)*));
+        }
+    };
+}
+
 /// Whether to run the Cranelift verifier after vectorizing (`RAKIT_VEC_VERIFY`).
 pub fn verify_enabled() -> bool {
     #[cfg(feature = "std")]
@@ -190,10 +211,18 @@ struct Plan {
     preheader: Block,
     n: Bound,
     lens: Vec<Value>,
+    /// Header parameters beyond the induction variable. They are loop-invariant
+    /// (rakit threads live locals through block parameters), the body may read
+    /// them, and every edge back to the header must pass them unchanged.
+    extra: Vec<Value>,
     base_a: Value,
     base_c: Value,
     init: Value,
     lanes: Lanes,
+    /// Lane kind the loads produce. Differs from `lanes` when the body
+    /// reinterprets a buffer (`f32::to_bits`): the vector body then bitcasts
+    /// the loaded vector to the store's lane kind.
+    load_lanes: Lanes,
     op: Opcode,
     k: Option<i64>,
     rhs: Rhs,
@@ -202,7 +231,8 @@ struct Plan {
 fn match_header(func: &Function, h: Block) -> Option<Plan> {
     let dfg = &func.dfg;
     let params = dfg.block_params(h);
-    if params.len() != 1 || dfg.value_type(params[0]) != types::I64 {
+    if params.is_empty() || dfg.value_type(params[0]) != types::I64 {
+        vdbg!("skip {:?}: not an i64 induction variable", h);
         return None;
     }
     let i = params[0];
@@ -210,14 +240,20 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
     let ir::InstructionData::Brif { arg: cond, blocks, .. } = dfg.insts[term] else {
         return None;
     };
-    let (cc, cx, cy) = icmp_parts(dfg, cond)?;
+    let Some((cc, cx, cy)) = icmp_parts(dfg, cond) else {
+        vdbg!("skip {:?}: header brif is not a compare", h);
+        return None;
+    };
     // Accept `i < n` (`ult i, n`) and the commuted `n > i` (`ugt n, i`): the
     // frontend picks either orientation depending on context (a standalone
     // dynamic loop lowers to `ugt`), and both mean "run while i < n".
     let n_side = match cc {
         IntCC::UnsignedLessThan if dfg.resolve_aliases(cx) == i => cy,
         IntCC::UnsignedGreaterThan if dfg.resolve_aliases(cy) == i => cx,
-        _ => return None,
+        _ => {
+            vdbg!("skip {:?}: {:?} does not test the induction variable", h, cc);
+            return None;
+        }
     };
     let s0 = blocks[0].block(&dfg.value_lists);
     let s1 = blocks[1].block(&dfg.value_lists);
@@ -226,7 +262,11 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
     // vector gate would invert. The body may span several straight-line blocks
     // (`min`/`max` split the loads from the op+store), so follow the chain from
     // the true edge back to `h`.
-    let (chain, lens) = body_chain_checked(func, s0, h)?;
+    let (chain, lens) = match body_chain_checked(func, s0, h) {
+        Some(v) => v,
+        None => return None,
+    };
+    vdbg!("h={:?} chain={:?} lens={}", h, chain, lens.len());
     if body_chain_checked(func, s1, h).is_some() {
         return None; // ambiguous: the false edge also returns to the header
     }
@@ -276,7 +316,7 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         return None;
     }
     let pargs: Vec<_> = destination.args(&dfg.value_lists).collect();
-    if pargs.len() != 1 {
+    if pargs.len() != params.len() {
         return None;
     }
     let init = pargs[0].as_value()?;
@@ -288,10 +328,28 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         return None;
     }
     let bargs: Vec<_> = bnext.args(&dfg.value_lists).collect();
-    if bargs.len() != 1 {
+    if bargs.len() != params.len() {
         return None;
     }
     let nextv = bargs[0].as_value()?;
+    // Every other header parameter must be carried unchanged through the loop:
+    // the preheader supplies its value, the latch forwards the parameter
+    // itself. The vector body reproduces those iterations without touching
+    // them, so it passes the preheader's value straight back to the header.
+    let mut extra: Vec<Value> = Vec::new();
+    for (param, (pa, ba)) in params[1..]
+        .iter()
+        .zip(pargs[1..].iter().zip(bargs[1..].iter()))
+    {
+        let pv = pa.as_value()?;
+        let bv = ba.as_value()?;
+        if dfg.resolve_aliases(bv) != dfg.resolve_aliases(*param)
+            || dfg.value_type(pv) != dfg.value_type(*param)
+        {
+            return None;
+        }
+        extra.push(pv);
+    }
     let (nop, na, nb) = binary(dfg, nextv)?;
     if nop != Opcode::Iadd
         || !((dfg.resolve_aliases(na) == i && iconst_i64(dfg, nb) == Some(1))
@@ -311,6 +369,12 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
             if op.is_call() || op.other_side_effects() {
                 return None;
             }
+            // `bitcast` shares the `LoadNoOffset` instruction format, so it
+            // reports `can_load`; it reinterprets a register, it does not
+            // access memory.
+            if op == Opcode::Bitcast {
+                continue;
+            }
             if op.can_store() {
                 stores.push(inst);
                 continue;
@@ -325,13 +389,17 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         }
     }
     if loads.is_empty() || loads.len() > 2 || stores.len() != 1 {
+        vdbg!("loads={} stores={}", loads.len(), stores.len());
         return None;
     }
     // Element type comes from the loads (both must agree) and fixes the lane
     // kind: u32 (xor/add/sub [*K]), i64 (xor/add/sub), f32 (add/sub/mul/div).
-    let elem_ty = dfg.value_type(dfg.first_result(loads[0]));
-    let lanes = Lanes::from_scalar(elem_ty)?;
-    let (shift, size) = (lanes.shift(), lanes.size() as i64);
+    // The loads fix the lane width; the store fixes the lane kind. They differ
+    // when the body reinterprets a buffer (`f32::to_bits`, checksum and hash
+    // kernels), which the vector body handles with a bitcast.
+    let load_ty = dfg.value_type(dfg.first_result(loads[0]));
+    let load_lanes = Lanes::from_scalar(load_ty)?;
+    let (shift, size) = (load_lanes.shift(), load_lanes.size() as i64);
     let mut off: Option<Value> = None;
     let mut load_bases = Vec::new();
     for &inst in &loads {
@@ -345,7 +413,7 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         if !fl.notrap() || fl.explicit_endianness().is_some() {
             return None; // would lose trap or byte-order semantics
         }
-        if i32::from(offset) != 0 || dfg.value_type(dfg.first_result(inst)) != elem_ty {
+        if i32::from(offset) != 0 || dfg.value_type(dfg.first_result(inst)) != load_ty {
             return None;
         }
         let addr = dfg.insts[inst].arguments(&dfg.value_lists).first().copied()?;
@@ -372,9 +440,18 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         return None;
     }
     let sargs = dfg.insts[s].arguments(&dfg.value_lists);
-    if sargs.len() < 2 || dfg.value_type(dfg.resolve_aliases(sargs[0])) != elem_ty {
+    if sargs.len() < 2 {
         return None;
     }
+    let elem_ty = dfg.value_type(dfg.resolve_aliases(sargs[0]));
+    let lanes = Lanes::from_scalar(elem_ty)?;
+    // A reinterpretation is only lane-for-lane when the widths agree, and the
+    // lane kinds are then exactly (u32, f32) or (i64, f64).
+    if lanes.size() != load_lanes.size() {
+        return None;
+    }
+    let bitcast_loads = lanes != load_lanes;
+    vdbg!("load size={} store size={} bitcast={}", load_lanes.size(), lanes.size(), bitcast_loads);
     let (store_base, coff) = base_and_off(dfg, sargs[1], i, shift, size)?;
     if dfg.resolve_aliases(coff) != dfg.resolve_aliases(off?) {
         return None;
@@ -461,8 +538,30 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         return None;
     }
 
+    // `c[i] = a[i].to_bits() ^ b[i].to_bits()`: the op reads the bitcast of a
+    // load, so look through one bitcast of the load's own type.
+    let peel = |v: Value| -> Value {
+        let v = dfg.resolve_aliases(v);
+        if !bitcast_loads {
+            return v;
+        }
+        if let ir::ValueDef::Result(inst, 0) = dfg.value_def(v) {
+            if let ir::InstructionData::LoadNoOffset {
+                opcode: Opcode::Bitcast,
+                arg,
+                ..
+            } = dfg.insts[inst]
+            {
+                let a = dfg.resolve_aliases(arg);
+                if dfg.value_type(a) == load_ty {
+                    return a;
+                }
+            }
+        }
+        v
+    };
     let (base_a, rhs_val) = if loads.len() == 2 {
-        let (la, lb) = (dfg.resolve_aliases(lhs), dfg.resolve_aliases(rhs));
+        let (la, lb) = (peel(lhs), peel(rhs));
         let r0 = dfg.resolve_aliases(dfg.first_result(loads[0]));
         let r1 = dfg.resolve_aliases(dfg.first_result(loads[1]));
         // Keep operand order so `sub` (non-commutative) stays `lhs - rhs`.
@@ -476,9 +575,9 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         (base_lhs, Rhs::Mem(base_rhs))
     } else {
         let r0 = dfg.resolve_aliases(dfg.first_result(loads[0]));
-        let (load_on_left, c) = if dfg.resolve_aliases(lhs) == r0 {
+        let (load_on_left, c) = if peel(lhs) == r0 {
             (true, rhs)
-        } else if dfg.resolve_aliases(rhs) == r0 {
+        } else if peel(rhs) == r0 {
             (false, lhs)
         } else {
             return None;
@@ -486,7 +585,7 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         if !load_on_left && !is_commutative(op) {
             return None; // reject `K - a` / `K / a`
         }
-        let cval = if dfg.resolve_aliases(lhs) == r0 && dfg.resolve_aliases(rhs) == r0 {
+        let cval = if peel(lhs) == r0 && peel(rhs) == r0 {
             if op != Opcode::Iadd {
                 return None;
             }
@@ -555,15 +654,18 @@ fn match_header(func: &Function, h: Block) -> Option<Plan> {
         }
     }
 
+    vdbg!("MATCHED h={:?}", h);
     Some(Plan {
         h,
         preheader,
         n,
         lens: lens_v,
+        extra,
         base_a: dfg.resolve_aliases(base_a),
         base_c: dfg.resolve_aliases(store_base),
         init,
         lanes,
+        load_lanes,
         op,
         k,
         rhs: rhs_val,
@@ -619,6 +721,10 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
     let n_side = match cc {
         IntCC::UnsignedLessThan if dfg.resolve_aliases(cx) == i => cy,
         IntCC::UnsignedGreaterThan if dfg.resolve_aliases(cy) == i => cx,
+        // `iter()`/`fold` loops test `i != end`. The vector loop's `nxt <= n`
+        // guard keeps it from overrunning, and the remainder loop keeps the
+        // original test, so the exit state is unchanged.
+        IntCC::NotEqual if dfg.resolve_aliases(cx) == i => cy,
         _ => return None,
     };
     if dfg.value_type(n_side) != types::I64 {
@@ -673,7 +779,11 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
         return None;
     }
     let (aop, ax, ay) = binary(dfg, acc2)?;
-    if aop != Opcode::Iadd {
+    // Integer reductions only: `iadd` and the bitwise ops are associative and
+    // exact, so lane-wise accumulation plus a horizontal fold gives the same
+    // value the scalar chain would. `band` is excluded because its identity is
+    // all-ones while the vector accumulator starts at zero.
+    if !matches!(aop, Opcode::Iadd | Opcode::Bxor | Opcode::Bor) {
         return None;
     }
 
@@ -757,7 +867,16 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
         None => Bound::Runtime(n_side),
     };
 
-    Some(RPlan { h, preheader, n, base: dfg.resolve_aliases(base), start, init, lanes, op: Opcode::Iadd })
+    Some(RPlan { h, preheader, n, base: dfg.resolve_aliases(base), start, init, lanes, op: aop })
+}
+
+/// Emit the reduction's combining operation on two same-typed values.
+fn emit_reduce(cur: &mut FuncCursor<'_>, op: Opcode, a: Value, b: Value) -> Value {
+    match op {
+        Opcode::Bxor => cur.ins().bxor(a, b),
+        Opcode::Bor => cur.ins().bor(a, b),
+        _ => cur.ins().iadd(a, b),
+    }
 }
 
 fn apply_reduction(func: &mut Function, p: RPlan) {
@@ -804,7 +923,7 @@ fn apply_reduction(func: &mut Function, p: RPlan) {
         let flags = MemFlagsData::new().with_notrap();
         let addr = cur.ins().iadd(p.base, off);
         let v = cur.ins().load(vt, flags, addr, Offset32::new(0));
-        let acc2 = cur.ins().iadd(vb_a, v);
+        let acc2 = emit_reduce(&mut cur, p.op, vb_a, v);
         let step = cur.ins().iconst(types::I64, p.lanes.per_vec());
         let nxt = cur.ins().iadd(vb_i, step);
         cur.ins().jump(vh, &[nxt.into(), acc2.into()]);
@@ -821,13 +940,22 @@ fn apply_reduction(func: &mut Function, p: RPlan) {
         let mut sum = cur.ins().load(scalar, flags, addr, Offset32::new(0));
         for k in 1..p.lanes.per_vec() as i32 {
             let v = cur.ins().load(scalar, flags, addr, Offset32::new(k * size));
-            sum = cur.ins().iadd(sum, v);
+            sum = emit_reduce(&mut cur, p.op, sum, v);
         }
         // Vector accumulator started at 0; add `init` once here so `n < per_vec`
         // (no vector iterations) yields exactly `init`.
         let total = cur.ins().iadd(p.init, sum);
         cur.ins().jump(h, &[red_i.into(), total.into()]);
     }
+}
+
+/// Arguments for an edge back to the header: the induction variable, then the
+/// invariant parameters it must forward unchanged.
+fn header_args(p: &Plan, i: Value) -> Vec<ir::BlockArg> {
+    let mut args: Vec<ir::BlockArg> = Vec::with_capacity(1 + p.extra.len());
+    args.push(i.into());
+    args.extend(p.extra.iter().map(|&e| ir::BlockArg::Value(e)));
+    args
 }
 
 fn apply(func: &mut Function, p: Plan) {
@@ -934,7 +1062,8 @@ fn apply(func: &mut Function, p: Plan) {
             let lim = cur.ins().iconst(types::I64, (u64::MAX / p.lanes.size()) as i64);
             let big = cur.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, span, lim);
             let ov = cur.ins().bor(ov, big);
-            cur.ins().brif(ov, h, &[p.init.into()], vh, &[p.init.into()]);
+            let back = header_args(&p, p.init);
+            cur.ins().brif(ov, h, &back, vh, &[p.init.into()]);
         }
     }
 
@@ -949,7 +1078,8 @@ fn apply(func: &mut Function, p: Plan) {
         let no_wrap = cur.ins().icmp(IntCC::UnsignedGreaterThan, nxt, vh_i);
         let fits = cur.ins().icmp(IntCC::UnsignedLessThanOrEqual, nxt, n);
         let cond = cur.ins().band(no_wrap, fits);
-        cur.ins().brif(cond, vb, &[vh_i.into()], h, &[vh_i.into()]);
+        let back = header_args(&p, vh_i);
+        cur.ins().brif(cond, vb, &[vh_i.into()], h, &back);
     }
 
     {
@@ -957,9 +1087,15 @@ fn apply(func: &mut Function, p: Plan) {
         let shift = cur.ins().iconst(types::I64, p.lanes.shift());
         let off = cur.ins().ishl(vb_i, shift);
         let vt = p.lanes.vec();
+        let vload = p.load_lanes.vec();
         let flags = MemFlagsData::new().with_notrap();
         let addr_a = cur.ins().iadd(p.base_a, off);
-        let va = cur.ins().load(vt, flags, addr_a, Offset32::new(0));
+        let raw_a = cur.ins().load(vload, flags, addr_a, Offset32::new(0));
+        let va = if p.load_lanes == p.lanes {
+            raw_a
+        } else {
+            cur.ins().bitcast(vt, MemFlagsData::new(), raw_a)
+        };
         let other = if matches!(p.op, Opcode::Ishl | Opcode::Ushr | Opcode::Sshr) {
             // Shift counts are scalar-only (`iB` operand); the x64 lowering
             // masks them exactly like the scalar path.
@@ -972,7 +1108,12 @@ fn apply(func: &mut Function, p: Plan) {
             match p.rhs {
                 Rhs::Mem(bb) => {
                     let addr_b = cur.ins().iadd(bb, off);
-                    cur.ins().load(vt, flags, addr_b, Offset32::new(0))
+                    let raw_b = cur.ins().load(vload, flags, addr_b, Offset32::new(0));
+                    if p.load_lanes == p.lanes {
+                        raw_b
+                    } else {
+                        cur.ins().bitcast(vt, MemFlagsData::new(), raw_b)
+                    }
                 }
                 Rhs::Double => va,
                 // Constant/scalar operands are broadcast once in the guard.
@@ -1155,7 +1296,7 @@ fn body_chain_checked(
 ) -> Option<(Vec<Block>, Vec<Value>)> {
     let dfg = &func.dfg;
     let params = dfg.block_params(h);
-    if params.len() != 1 {
+    if params.is_empty() {
         return None;
     }
     let i = params[0];
@@ -1165,20 +1306,27 @@ fn body_chain_checked(
     let mut expect_pred = h;
     loop {
         if chain.len() > 24 || cur == h {
+            vdbg!("chain: too long or closed at {:?}", cur);
             return None;
         }
         if !dfg.block_params(cur).is_empty() {
+            vdbg!("chain: {:?} has params", cur);
             return None;
         }
-        let t = func.layout.last_inst(cur)?;
+        let Some(t) = func.layout.last_inst(cur) else {
+            vdbg!("chain: {:?} has no terminator", cur);
+            return None;
+        };
         if !matches!(
             dfg.insts[t],
             ir::InstructionData::Jump { .. } | ir::InstructionData::Brif { .. }
         ) {
+            vdbg!("chain: {:?} terminator is {:?}", cur, dfg.insts[t].opcode());
             return None;
         }
         let q = preds(func, cur);
         if q.len() != 1 || q[0] != expect_pred {
+            vdbg!("chain: {:?} preds {:?} != [{:?}]", cur, q, expect_pred);
             return None;
         }
         chain.push(cur);
@@ -1189,22 +1337,28 @@ fn body_chain_checked(
                     return Some((chain, lens));
                 }
                 if destination.args(&dfg.value_lists).count() != 0 {
+                    vdbg!("chain: {:?} jump carries args", cur);
                     return None;
                 }
                 expect_pred = cur;
                 cur = nxt;
             }
             ir::InstructionData::Brif { arg: cond, blocks, .. } => {
-                let (len, safe_true) = check_len(dfg, *cond, i)?;
+                let Some((len, safe_true)) = check_len(dfg, *cond, i) else {
+                    vdbg!("chain: {:?} brif is not a bounds check", cur);
+                    return None;
+                };
                 if blocks[0].args(&dfg.value_lists).count() != 0
                     || blocks[1].args(&dfg.value_lists).count() != 0
                 {
+                    vdbg!("chain: {:?} brif carries args", cur);
                     return None;
                 }
                 let b0 = blocks[0].block(&dfg.value_lists);
                 let b1 = blocks[1].block(&dfg.value_lists);
                 let (safe, panic) = if safe_true { (b0, b1) } else { (b1, b0) };
                 if safe == h || !is_panic_block(func, panic) {
+                    vdbg!("chain: {:?} safe={:?} panic={:?} not a panic block", cur, safe, panic);
                     return None;
                 }
                 lens.push(len);

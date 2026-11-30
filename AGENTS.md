@@ -1,3 +1,209 @@
+## Session (2026-11-24, last, branch `rakit-exp16`) — bounds-check elimination: designed, measured, not yet stable
+
+- **Where p4's remaining 15 ms actually is.** Staged the real program (trig fill, dot,
+  bits, fold) and diffed: trig 2.1 ms, bits 0.4, fold ~2, **dot loop 10.8 ms**. The dot
+  loop costs M 14.3 ms and L 3.5 ms, so it alone is ~70% of p4's gap. Its body is 27
+  instructions per element: **4 bounds checks** (rustc emits one per mention of `a[i]`),
+  6 register shuffles between them, a reload of the accumulator, `mov $0x7fffffff;
+  movd; andps` for `fabs`, and a `jmp` back. LLVM's version is 7 instructions, unrolled
+  2x, with the mask hoisted and no checks.
+- **Measured payoff** (same program, checks removed by hand): 4 checks 69.8 ms, 2 checks
+  69.7 ms (**no change**), 0 checks **58.8 ms**. Removing half the checks buys nothing —
+  it is all or nothing, so partial CSE is not worth building.
+- **Design that was implemented** (`rakit-opt/src/passes/bounds_check.rs`, knob
+  `RAKIT_BCE=1`, off by default): the loop body only runs for `i < n`, so `i < len` can
+  only fail when `len < n`. Clamp the header guard to `m = min(n, len_1, ...)` and every
+  check inside the loop becomes provably true. The clamped exit then reproduces the
+  original panic by branching to **the cold block rustc already emitted** for that check
+  (`call panic_bounds_check(i, len); trap`), so message, file:line and index are
+  identical — verified: `index out of bounds: the len is 3 but the index is 3` at
+  `bce2.rs:4:27` from both backends.
+- **Restricted to side-effect-free loops.** The original runs the bodies of
+  `[start, len)` before panicking, so skipping the failing iteration is only invisible
+  when that iteration stores nothing. This excludes p9 (`a[i] = ..`), the p4 bits loop
+  and the p2 sort loops; the dot loop qualifies once `StoreForwardPass` has removed the
+  accumulator round-trip, which is why the pass must run **last** in the pipeline (also
+  so `Unroll`/`Vectorize` still see the constant trip count).
+- **Supporting pieces the pass needs**: the lengths are `load`+`stack_addr` *inside* the
+  loop at this point, so they are re-emitted in the preheader (sound: the loop stores
+  nothing). `stack_addr` and `load` come in two variants each (`StackAddr` has an
+  offset field, and a zero-offset load is `InstructionData::LoadNoOffset`, not `Load`) —
+  matching only the offset forms silently rejects everything.
+- **Two traps in the escape analysis**: the header's own parameters must be exempt (the
+  exit block reads them, and they hold the right values because the clamp only stops
+  early on the panic path), while values defined in *body* blocks must not escape.
+- **Four bugs found and fixed, all in the same class — a value that does not dominate
+  where the rewrite puts it.** Debug by running `rakit_codegen::verifier::verify_function`
+  inside the pass under `RAKIT_BCE_DEBUG=1` and dumping with
+  `write::write_function`; the `.opt.rakit` dump is written *before* the pipeline, so it
+  shows the pre-pass shape and hides every one of these.
+  1. the loop bound is an `iconst` **inside the header**, so `min(n, ..)` in the preheader
+     used a non-dominating value — re-emit the constant in the preheader;
+  2. the lengths are `load`+`stack_addr` inside the body, so they are hoisted (see above);
+  3. the cold panic blocks read those loop-local lengths, so jumping to them from the exit
+     path is invalid — **clone** the panic (`symbol_value loc; call panic_bounds_check(i,
+     len, loc); trap`) with the hoisted length, and drop the orphaned original;
+  4. `retarget`-ing `blocks[0]` of the check's `brif` leaves it a *conditional* branch on
+     the icmp that is then deleted: the egraph resurrects the compare, so the body still
+     had 4 checks. Replace the whole `InstructionData` with a `Jump` instead.
+- **Measured payoff is small, not the 11 ms the hand experiment promised.** The dot loop
+  body does drop from 27 to 8 instructions (`mulss, subss, mov+movd, andps, addss, addss,
+  jmp`) and `bce1` (trig + dot) goes 47.6 → 46.7 ms, but **p4 is flat (70.5 → 70.8)**:
+  p4's dot loop never had the checks in the loop body in the first place (its body is 9
+  instructions with a `movdqu` accumulator store), so the staged-program measurement that
+  motivated the pass was measuring a shape the real benchmark does not have. Re-profile
+  before spending more on this.
+- **Still one bug: `RAKIT_BCE=1` trips `remove_constant_phis.rs:299`
+  (`assertion left == right`) on `bench/tests/t_unroll_clone.rs`** — a predecessor passes a
+  different number of args than some block has params, somewhere in the rewritten CFG.
+  Until that is fixed the pass stays **opt-in**; default builds are byte-identical to the
+  compiler without it, and `regressions.sh` + the full suite are green on the default.
+
+
+## Session (2026-11-24, later still, branch `rakit-exp16`) — dead-loop elimination: every drop was O(len)
+
+- **Root cause found: rustc's drop elaboration emits a per-element loop for *every*
+  slice drop, even when the element needs no drop.** `Vec<T>`/`String`/`Box<[T]>`/
+  `[Vec<u8>; 3]` drops compile to `_7 = 0; loop { if _7 == len { break }
+  drop((*_8)); _7 += 1 }`, and for `f32` the `drop` is a nop, so the loop body is
+  empty but the counter remains. LLVM deletes it (`LoopDeletion`); Cranelift has no
+  equivalent pass, so rakit emitted the spin loop verbatim. Measured on
+  `let a = vec![0f32; 16_000_000]; println!("{}", a[0]);`: **5.74 ms vs LLVM 0.80 ms**,
+  and `mem::forget(a)` took 0.90 ms, which pins the cost to the drop. Disassembly of
+  `main` showed `xor %rcx,%rcx; cmp %rcx,%rax; je ..; add $1,%rcx; jmp ..` right
+  before `RawVecInner::deallocate` — 16M iterations of a dead counter.
+- **Fix: new `rakit-opt/src/passes/dead_loop.rs` + `DeadLoopPass`, first in the
+  pipeline** (`src/base.rs`), knob `RAKIT_NO_DEAD_LOOP`. A loop is deleted when no
+  block in its region has a side effect (`is_call`/`can_store`/`can_trap`/
+  `other_side_effects`), every terminator is a plain `jump`/`brif` staying inside the
+  region (the header's single exit edge has no args and the exit has no params),
+  every non-header block's predecessors are inside the region, the header has exactly
+  one outside predecessor whose terminator is a `jump` to it, and no value the loop
+  defines is read outside it. The preheader then jumps straight to the exit and the
+  region blocks are removed with `remove_block_and_insts`.
+- **Two bugs, both from the same trap**: (1) `retarget` must pass **no** arguments —
+  reusing the old jump's args produced `edge.args.len()=1` into a 0-param block and
+  `remove_constant_phis` ICE'd with `assertion failed: payload < (1 << 30)`;
+  (2) the escape check must scan **branch arguments** too — `InstructionData::
+  arguments()` excludes them and rakit threads loop state through block parameters,
+  so a value defined in the removed region looked unused and its block args dangled
+  (the same class of bug as the old `store_forward` miscompile).
+- **A/B attribution** (`RAKIT_NO_DEAD_LOOP=1` vs on, min of 9 interleaved runs,
+  same compiler): p4 73.0 → **68.9 ms** (−4.1), p3 53.6 → 52.7, p9 31.4 → 30.6,
+  p2 38.8 → 38.5, p1 55.1 → 54.5, p8 21.7 → 21.5, p5/p6/p7 ±0.1. The gain tracks how
+  many bytes the program allocates and frees, so it is a general win, not a p4 knob.
+- **Reduction vectorizer extended** (`vectorize.rs`): the integer reduction now
+  accepts `bxor`/`bor` as well as `iadd` (`band` is excluded — its identity is
+  all-ones, not zero), and the matcher accepts an `i != end` loop test, which is what
+  `iter().fold()` produces. Both are order-exact for integers. p4's
+  `c.iter().fold(0, |x, y| x ^ y)` now matches (`RAKIT_VEC_DEBUG=1` prints
+  `MATCHED h=block4`) but measures **neutral** — that loop was not on the critical
+  path; kept because it is what any `fold`-shaped reduction needs.
+- **New fixture `bench/tests/t_dead_loop.rs`** (Vec/String/array-of-Vec drops,
+  output identical to LLVM) plus a harness block in `regressions.sh` that requires
+  `RAKIT_NO_DEAD_LOOP=1` to produce a *different binary*, so a silently
+  non-matching pass cannot hide behind identical output.
+- **Verification:** `./y.sh build` 0; `./y.sh test --sysroot rakit` 65 suites /
+  25,368 passed / 0 failed; `regressions.sh` all fixtures pass; `allaxes.sh`
+  (CREPS=3 RREPS=7) 45 rows all `ok`, EXIT=0.
+- **Do not benchmark while `cargo build` or `./y.sh test` runs** — one allaxes run
+  was discarded because a concurrent `cargo build --release` inflated every M row
+  (p4 134 ms instead of 69, p2 59 instead of 40).
+
+### Matrix (allaxes, CREPS=3 RREPS=7, 45 rows all `ok`)
+
+| prog | runtime M/L/U (ms) | M/L | compile wall M/L/U (ms) | compile CPU M/L | size M/L (bytes) |
+|---|---|---|---|---|---|
+| p1_arith  |  57 /  82 / 108 | **0.70** |  92 /  86 /  83 | 117 / 106 | 4.14M / 4.64M |
+| p2_mem    |  40 /  17 / 157 | 2.35 | 176 / 250 / 140 | 233 / 388 | 4.14M / 4.64M |
+| p3_calls  |  54 /  37 / 117 | 1.46 |  99 / 111 /  92 | 127 / 132 | 4.06M / 4.61M |
+| p4_simd   |  73 /  57 / 306 | 1.28 | 111 / 111 /  97 | 138 / 129 | 4.15M / 4.64M |
+| p5_inline |   7 /  58 / 894 | **0.12** |  90 /  83 /  86 | 116 / 104 | 4.05M / 4.61M |
+| p6_scalar |   7 /  58 / 901 | **0.12** |  90 /  84 /  79 | 113 / 102 | 4.05M / 4.61M |
+| p7_branchy|  35 /  43 / 101 | **0.81** |  90 /  87 /  80 | 113 / 109 | 4.05M / 4.61M |
+| p8_minmax |  25 /  18 /  39 | 1.39 |  90 /  86 /  81 | 113 / 111 | 4.05M / 4.61M |
+| p9_u64f32 |  35 /  31 /  76 | 1.13 | 101 /  96 /  90 | 125 / 117 | 4.14M / 4.64M |
+
+A/B with a warm cache and min-of-9 (the row above uses medians and alternates
+backends, so it reads a few ms higher): p1 54.5/79.9, p2 38.5/14.8, p3 52.7/35.5,
+p4 68.9/54.3, p5 5.2/56.3, p6 5.1/56.4, p7 33.6/41.3, p8 21.5/16.7, p9 30.6/28.8 →
+M/L = 0.68, 2.60, 1.48, 1.27, 0.09, 0.09, 0.81, 1.29, 1.06.
+
+Remaining runtime gaps, in order of size: **p2 2.4–2.6x** (rakit-built std sort/hash:
+regalloc spilling in `partition_lomuto_branchless_cyclic`, scalar SipHash, no
+cross-CGU inliner), **p3 1.46x** (`core::fmt` + `alloc` codegen inside the
+rakit-built std; `fib` itself is 1.11x), **p8 1.29x** (lane-loop spills), **p4 1.28x**
+(the dot loop is scalar in LLVM too — the gap is that LLVM unrolls it 4x for ILP and
+hoists the `fabs` mask constant, while rakit materialises `mov $0x7fffffff;
+movd; andps` *inside* the loop because `fabs`'s constant only exists at ISel time,
+after LICM), **p9 1.06x** (nearly closed).
+
+
+## Session (2026-11-24, later, branch `rakit-exp16`) — vectorized `to_bits` loops, p4 1.51x -> 1.35x
+
+- **Vectorizer now reinterprets across lane kinds** (`vendor/rakit-codegen/src/vectorize.rs`).
+  `c[i] = (a[i].to_bits() ^ b[i].to_bits()).wrapping_mul(K)` loads `f32` lanes but
+  computes and stores `u32` lanes, so the matcher refused it. The loads now fix the
+  lane *width* (`Plan::load_lanes`) and the store fixes the lane *kind*; equal widths
+  mean the only legal pairs are `(u32, f32)` and `(i64, f64)`, which the emitter
+  bridges with one `bitcast`. Operand matching looks through a single `Bitcast`
+  (`peel`).
+- **`bitcast` shares the `LoadNoOffset` instruction format**, so `opcode().can_load()`
+  is true for it: the body scan counted every reinterpretation as a memory access and
+  rejected two-load loops with `loads.len() == 4`. Skip `Opcode::Bitcast` explicitly.
+- **Header parameters beyond the induction variable are allowed** when they are
+  loop-invariant (the preheader and the latch pass the same value). rakit threads live
+  locals through block parameters, so `let mut s = ..; for .. {} println!(s)` gives the
+  loop a second parameter and nothing vectorized. `Plan::extra` carries them and
+  `header_args` forwards them on every edge back to the header.
+- **`body_chain_checked` had its own `params.len() != 1` guard**, which silently
+  rejected the same loops. Both sites must agree.
+- **p4_simd 85 -> 77 ms** (LLVM 57); the bits loop went from 10.7 ms to ~2 ms
+  (`pmuludq` in the binary). New fixture `t_vectorize_bitcast` (n = 1000/999/5/2/1/0,
+  output vs LLVM + a `pmuludq` assertion) pins the shape, including the guard/tail.
+- **LICM escape refinement** (`licm.rs`): a stack slot whose address escapes only into a
+  call (`vec!`'s `sret` pointer) is still hoistable out of a loop that makes no calls of
+  its own, and an opaque store only blocks slots whose address reached memory
+  (`AddressInfo::escapes_to_memory`). Sound, but **measured neutral on its own** — kept
+  because it is what lets the vectorizer see a stable `Vec` header.
+- **Negative result — multi-block chain unroll (reverted).** Duplicating a body chain
+  that contains a libm call (p9 `a[i] = (i as f32).sin()`, p4's `sincosf` loop) with a
+  `brif (next_iv < bound)` guard: p9 31 -> **53 ms**, p4 73 -> **121 ms**. The extra
+  branch, the clone blocks appended far from the loop and the code bloat outweigh the
+  two-in-flight-calls ILP. Do not retry without also fixing block placement, and note
+  that M is already within 10% of LLVM on p9 *without* unrolling.
+- **Debugging recipe that found the pool bug**: build the codegen `.so` with
+  `cargo build` (dev, ~22 s) and pass it via `-Z codegen-backend=<path>/target/debug/...`;
+  the ICE then carries symbols and the backend prints the offending CLIF. The bug:
+  `make_inst_results` stores a `ValueList` handle *in the pool*, so it must not be
+  called while the pool is `mem::take`n (only `BlockCall::new` may).
+- **p3_calls split**: fib 34.7 / 31.3 ms (1.11x), `format!` loop 16.4 / 10.1 ms (1.63x).
+  The gap is inside rakit-built `core::fmt` + `alloc`, i.e. the same codegen-quality
+  wall as p2, not the recursion (rec_loop already matches LLVM's shape).
+- **Verification:** `./y.sh build` 0; `./y.sh test --sysroot rakit` 65 suites / 25,368
+  passed / 0 failed; `regressions.sh` all fixtures pass; `allaxes.sh` 45 rows all `ok`.
+
+### Final matrix (allaxes, CREPS=3 RREPS=7, 45 rows all `ok`)
+
+| prog | runtime M/L/U (ms) | M/L | M/U | compile wall M/L/U (ms) | compile CPU M/L | size M/L (bytes) |
+|---|---|---|---|---|---|---|
+| p1_arith  |  57 /  82 / 109 | **0.70** | 0.52 |  92 /  98 /  99 | 116 / 116 | 4.15M / 4.64M |
+| p2_mem    |  41 /  17 / 157 | 2.41 | 0.26 | 166 / 263 / 131 | 229 / 404 | 4.14M / 4.64M |
+| p3_calls  |  56 /  45 / 117 | 1.24 | 0.48 | 100 / 102 /  87 | 127 / 127 | 4.07M / 4.61M |
+| p4_simd   |  77 /  57 / 158 | 1.35 | 0.49 | 108 / 110 /  97 | 134 / 130 | 4.15M / 4.64M |
+| p5_inline |   7 /  58 / 896 | **0.12** | 0.008 |  86 /  85 /  79 | 111 / 108 | 4.06M / 4.61M |
+| p6_scalar |   7 /  58 / 902 | **0.12** | 0.008 |  91 /  83 /  78 | 117 / 101 | 4.06M / 4.61M |
+| p7_branchy|  36 /  43 / 101 | **0.84** | 0.36 |  96 /  85 /  80 | 120 / 104 | 4.06M / 4.61M |
+| p8_minmax |  23 /  18 /  38 | 1.28 | 0.61 |  88 /  86 /  82 | 111 / 105 | 4.06M / 4.61M |
+| p9_u64f32 |  34 /  30 /  77 | 1.13 | 0.44 | 101 /  96 /  89 | 124 / 116 | 4.15M / 4.64M |
+
+`M` beats LLVM on runtime for p1/p5/p6/p7, compiles faster on wall for p1–p4 (p2 by
+1.58x) and ~parity elsewhere, is 2–3 MB heavier in compile RSS, ~2–8% higher in compile
+CPU, and 11% smaller in artifact size. Every M/U axis is a win. The remaining runtime
+gaps (p2 2.41, p3 1.24, p4 1.35, p8 1.28, p9 1.13) are rakit-codegen quality inside the
+rakit-built std — regalloc spilling (p2), no reduction vectorizer (p4's dot product),
+no `core::fmt` inlining (p3), lane-loop spills (p8) — not missing Rakit passes.
+
 ## Session (2026-11-24, branch `rakit-exp16`) — if-conversion of bare `if`, p1 1.25x -> 0.69x
 
 - **`convert_one_sided`** (`rakit-opt/src/passes/if_convert.rs`): `if cond { x = f(..) }`

@@ -218,6 +218,7 @@ pub(crate) fn compile_fn(
 
     let mut pipeline = rakit_opt::PassManager::new();
     pipeline
+        .push(Box::new(rakit_opt::DeadLoopPass))
         .push(Box::new(rakit_opt::MemcpyInlinePass))
         .push(Box::new(rakit_opt::RecLoopPass))
         .push(Box::new(rakit_opt::StoreForwardPass))
@@ -225,7 +226,10 @@ pub(crate) fn compile_fn(
         .push(Box::new(rakit_opt::IfConvertPass))
         .push(Box::new(rakit_opt::UnrollPass))
         .push(Box::new(rakit_opt::RotatePass))
-        .push(Box::new(rakit_opt::SincosPass));
+        .push(Box::new(rakit_opt::SincosPass))
+        // Last: the other passes want the loop shape rustc emitted, and this one
+        // only needs the memory round-trips gone.
+        .push(Box::new(rakit_opt::BoundsCheckPass));
     let mut analyses = rakit_opt::Analyses::new();
     let mut pctx =
         rakit_opt::PassCtx { ctx: &mut *context, module: &mut *module, analyses: &mut analyses };

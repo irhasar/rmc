@@ -323,9 +323,13 @@ fn hoist_from_loop(
     // Every store in the loop, with its address base when statically known.
     let mut store_bases: Vec<AddrBase> = Vec::new();
     let mut any_opaque_store = false;
+    let mut loop_has_call = false;
     for &block in &blocks {
         for inst in func.layout.block_insts(block) {
             let data = &func.dfg.insts[inst];
+            if data.opcode().is_call() {
+                loop_has_call = true;
+            }
             if data.opcode().can_store() {
                 match addr_base(func, data) {
                     Some(base) => store_bases.push(base),
@@ -382,14 +386,22 @@ fn hoist_from_loop(
                 }
                 let base = addr_base(func, data);
                 let safe = match base {
-                    // A stack slot whose address never escapes the function is
-                    // reachable only through the addresses this function
-                    // computes, so neither a call nor an indirect store can
-                    // write it and `readonly` is not needed: a store naming the
-                    // slot is the only thing that can change the value, and
-                    // that is checked below.
-                    Some(AddrBase::StackSlot(s)) if !addresses.escapes.contains(&s) => {
-                        !store_bases.contains(&AddrBase::StackSlot(s))
+                    // A stack slot is written only by a store that names it, by
+                    // a store whose address may point into it, or -- when the
+                    // slot's address escaped the function -- by a call that
+                    // could have kept that address. Each case is checked, so a
+                    // slot that escapes only into a constructor call (the
+                    // `sret` pointer of `vec!`) stays hoistable out of a loop
+                    // that makes no calls of its own. That matters beyond the
+                    // load itself: the backend vectorizer cannot match a body
+                    // that reloads a `Vec` header on every iteration.
+                    Some(AddrBase::StackSlot(s)) => {
+                        let call_may_write = loop_has_call && addresses.escapes.contains(&s);
+                        let lost_store_may_write = any_opaque_store
+                            && addresses.escapes_to_memory.contains(&s);
+                        !call_may_write
+                            && !lost_store_may_write
+                            && !store_bases.contains(&AddrBase::StackSlot(s))
                     }
                     // A global or stack slot is only clobbered by a store to the
                     // same object; an opaque store may hit anything.
@@ -532,6 +544,7 @@ fn store_address(data: &InstructionData) -> Option<Value> {
 fn address_info(func: &Function) -> AddressInfo {
     type Slots = alloc::collections::BTreeSet<crate::ir::StackSlot>;
     let mut escapes = Slots::new();
+    let mut escapes_to_memory = Slots::new();
     // Values that are a stack address, and the slots they may point into.
     let mut points_into: alloc::collections::BTreeMap<Value, Slots> =
         alloc::collections::BTreeMap::new();
@@ -622,6 +635,11 @@ fn address_info(func: &Function) -> AddressInfo {
                 // analysis cannot see into. For a `try_call` this is its own
                 // argument list; its successors were handled above.
                 escapes_now(&kept, &mut escapes);
+                if op.can_store() {
+                    // An address written to memory can be read back later, so a
+                    // store whose provenance the analysis lost may reach it.
+                    escapes_now(&kept, &mut escapes_to_memory);
+                }
                 continue;
             }
             if op.is_branch() {
@@ -650,6 +668,7 @@ fn address_info(func: &Function) -> AddressInfo {
     }
     AddressInfo {
         escapes,
+        escapes_to_memory,
         points_into,
     }
 }
@@ -658,6 +677,10 @@ fn address_info(func: &Function) -> AddressInfo {
 /// address escaped somewhere in the function.
 struct AddressInfo {
     escapes: alloc::collections::BTreeSet<crate::ir::StackSlot>,
+    /// Slots whose address was stored to memory. Only those can be reached by
+    /// a store whose address provenance the analysis lost (a pointer read back
+    /// out of memory), so they are tracked apart from the general escape set.
+    escapes_to_memory: alloc::collections::BTreeSet<crate::ir::StackSlot>,
     /// For a value that *is* a stack address (possibly derived, possibly
     /// arrived through a block parameter), the slots it may point into.
     points_into: alloc::collections::BTreeMap<Value, alloc::collections::BTreeSet<crate::ir::StackSlot>>,

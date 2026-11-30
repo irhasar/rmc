@@ -1,5 +1,7 @@
 //! First-party optimization passes and their `Pass` adapters.
 
+pub mod bounds_check;
+pub mod dead_loop;
 pub mod div_test;
 pub mod if_convert;
 pub mod inliner;
@@ -24,6 +26,36 @@ fn has_opcode(func: &ir::Function, want: Opcode) -> bool {
     func.layout
         .blocks()
         .any(|b| func.layout.block_insts(b).any(|i| func.dfg.insts[i].opcode() == want))
+}
+
+pub struct BoundsCheckPass;
+
+impl Pass for BoundsCheckPass {
+    fn name(&self) -> &'static str {
+        "bounds_check"
+    }
+
+    fn run(&mut self, pctx: &mut PassCtx<'_>) -> bool {
+        if !crate::tunables::bounds_check_enabled() {
+            return false;
+        }
+        bounds_check::run(&mut pctx.ctx.func)
+    }
+}
+
+pub struct DeadLoopPass;
+
+impl Pass for DeadLoopPass {
+    fn name(&self) -> &'static str {
+        "dead_loop"
+    }
+
+    fn run(&mut self, pctx: &mut PassCtx<'_>) -> bool {
+        if !crate::tunables::dead_loop_enabled() {
+            return false;
+        }
+        dead_loop::run(&mut pctx.ctx.func)
+    }
 }
 
 pub struct RecLoopPass;

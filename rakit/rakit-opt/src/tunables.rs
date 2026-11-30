@@ -207,6 +207,24 @@ pub fn merge_blocks_enabled() -> bool {
     *V.get_or_init(|| !flag("RAKIT_NO_MERGE"))
 }
 
+/// Whether bounds checks in side-effect-free counted loops are removed by
+/// clamping the loop bound to the length.
+///
+/// Off by default: the rewrite is not stable yet (it trips the egraph with a
+/// dangling operand on some inputs), so `RAKIT_BCE=1` opts in for experiments.
+pub fn bounds_check_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| flag("RAKIT_BCE"))
+}
+
+/// Whether loops that compute nothing are removed (`RAKIT_NO_DEAD_LOOP`
+/// disables it). rustc's drop elaboration emits a per-element loop for every
+/// slice drop, even when the element needs no drop.
+pub fn dead_loop_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| !flag("RAKIT_NO_DEAD_LOOP"))
+}
+
 /// Whether the unroller collapses trivial forwarding latches
 /// (`RAKIT_NO_COLLAPSE` off).
 pub fn collapse_forwarders_enabled() -> bool {

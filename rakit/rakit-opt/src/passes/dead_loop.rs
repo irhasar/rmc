@@ -1,0 +1,248 @@
+//! Dead-loop elimination.
+//!
+//! rustc's drop elaboration turns the drop of a slice into a per-element loop
+//! (`_7 = 0; loop { if _7 == len { break } drop((*_8)); _7 += 1 }`) even when the
+//! element needs no drop, so `drop` of a `Vec<f32>` walks the whole length with
+//! an empty body. `Vec`, `String`, `Box<[T]>` and array drops all take that path,
+//! and in a program that drops a 4M-element vector it is a full O(n) spin loop.
+//!
+//! LLVM deletes such loops (`LoopDeletion`); Cranelift has no equivalent pass, so
+//! the backend emitted the counter verbatim. A loop is deleted here when it
+//! computes nothing: no block in it has a side effect, every terminator stays
+//! inside the loop or takes the single exit edge, and no value it defines is used
+//! outside it. The preheader then jumps straight to the exit.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rakit_codegen::ir::{self, Block, Inst, Value};
+
+/// Successors of `b` when its terminator is a plain `jump`/`brif`.
+fn successors(func: &ir::Function, b: Block) -> Option<Vec<Block>> {
+    let term = func.layout.last_inst(b)?;
+    let pool = &func.dfg.value_lists;
+    match &func.dfg.insts[term] {
+        ir::InstructionData::Jump { destination, .. } => {
+            Some(vec![destination.block(pool)])
+        }
+        ir::InstructionData::Brif { blocks, .. } => {
+            Some(vec![blocks[0].block(pool), blocks[1].block(pool)])
+        }
+        _ => None,
+    }
+}
+
+fn predecessor_map(func: &ir::Function) -> BTreeMap<Block, Vec<Block>> {
+    let mut map: BTreeMap<Block, Vec<Block>> = BTreeMap::new();
+    for b in func.layout.blocks() {
+        map.entry(b).or_default();
+        if let Some(succs) = successors(func, b) {
+            for s in succs {
+                map.entry(s).or_default().push(b);
+            }
+        }
+    }
+    map
+}
+
+fn is_pure(func: &ir::Function, b: Block) -> bool {
+    for inst in func.layout.block_insts(b) {
+        let op = func.dfg.insts[inst].opcode();
+        if op.is_branch() {
+            continue;
+        }
+        if op.is_call() || op.can_store() || op.can_trap() || op.other_side_effects() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Point `inst` at `target` with no arguments: the exit is entered with an empty
+/// argument list, which is what the loop's own exit edge passes.
+fn retarget(func: &mut ir::Function, inst: Inst, target: Block) {
+    let mut pool = std::mem::take(&mut func.dfg.value_lists);
+    if let ir::InstructionData::Jump { destination, .. } = &mut func.dfg.insts[inst] {
+        *destination = ir::BlockCall::new(target, [], &mut pool);
+    }
+    func.dfg.value_lists = pool;
+}
+
+/// `(preheader, exit, body blocks)` when the loop at `h` computes nothing.
+fn dead_loop(
+    func: &ir::Function,
+    h: Block,
+    preds: &BTreeMap<Block, Vec<Block>>,
+) -> Option<(Block, Block, Vec<Block>)> {
+    let term = func.layout.last_inst(h)?;
+    let ir::InstructionData::Brif { blocks, .. } = func.dfg.insts[term] else {
+        return None;
+    };
+    let pool = &func.dfg.value_lists;
+    let (side_a, side_b) = (0, 1);
+    // One arm stays in the loop, the other is the only exit.
+    for (body_side, exit_side) in [(side_a, side_b), (side_b, side_a)] {
+        let body = blocks[body_side].block(pool);
+        let exit = blocks[exit_side].block(pool);
+        if body == exit || body == h || exit == h {
+            continue;
+        }
+        if blocks[exit_side].args(pool).count() != 0 || !func.dfg.block_params(exit).is_empty() {
+            continue;
+        }
+        // Region = everything reachable from the body without entering the exit.
+        let mut region: BTreeSet<Block> = BTreeSet::new();
+        region.insert(h);
+        let mut work = vec![body];
+        let mut closed = true;
+        while let Some(b) = work.pop() {
+            if b == exit || b == h || region.contains(&b) {
+                continue;
+            }
+            if !func.layout.is_block_inserted(b) || !is_pure(func, b) {
+                closed = false;
+                break;
+            }
+            let Some(succs) = successors(func, b) else {
+                closed = false;
+                break;
+            };
+            if succs.iter().any(|s| *s != exit && *s != h && !func.layout.is_block_inserted(*s)) {
+                closed = false;
+                break;
+            }
+            region.insert(b);
+            for s in succs {
+                if s != exit {
+                    work.push(s);
+                }
+            }
+        }
+        if !closed {
+            continue;
+        }
+        // The exit is reached only from the header, and every block of the loop
+        // is entered only from inside it (plus the preheader for the header).
+        let outside: Vec<Block> = preds
+            .get(&h)
+            .map(|p| p.iter().copied().filter(|b| !region.contains(b)).collect())
+            .unwrap_or_default();
+        if outside.len() != 1 {
+            continue;
+        }
+        let preheader = outside[0];
+        if region.contains(&preheader) || preheader == exit {
+            continue;
+        }
+        let preheader_term = func.layout.last_inst(preheader)?;
+        if !matches!(
+            &func.dfg.insts[preheader_term],
+            ir::InstructionData::Jump { destination, .. }
+                if destination.block(pool) == h
+        ) {
+            continue;
+        }
+        let mut ok = true;
+        for &b in &region {
+            if b == h {
+                continue;
+            }
+            if preds.get(&b).map(|p| p.iter().any(|x| !region.contains(x))).unwrap_or(true) {
+                ok = false;
+                break;
+            }
+            // A block may leave the loop only through the header's exit edge.
+            let Some(succs) = successors(func, b) else {
+                ok = false;
+                break;
+            };
+            if b != h && succs.iter().any(|s| *s == exit) {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        // Nothing the loop computes may be read after it.
+        let mut defined: BTreeSet<Value> = BTreeSet::new();
+        for &b in &region {
+            for &p in func.dfg.block_params(b) {
+                defined.insert(func.dfg.resolve_aliases(p));
+            }
+            for inst in func.layout.block_insts(b) {
+                for &r in func.dfg.inst_results(inst) {
+                    defined.insert(func.dfg.resolve_aliases(r));
+                }
+            }
+        }
+        // `arguments()` does not include branch arguments, and rakit threads
+        // loop state through them, so both have to be scanned.
+        let mut escapes = false;
+        for b in func.layout.blocks() {
+            if region.contains(&b) {
+                continue;
+            }
+            for inst in func.layout.block_insts(b) {
+                let data = &func.dfg.insts[inst];
+                let direct = data.arguments(pool).iter().copied();
+                let mut branch_args: Vec<Value> = Vec::new();
+                let mut push = |call: &ir::BlockCall| {
+                    branch_args.extend(call.args(pool).filter_map(|a| a.as_value()));
+                };
+                match data {
+                    ir::InstructionData::Jump { destination, .. } => push(destination),
+                    ir::InstructionData::Brif { blocks, .. } => {
+                        push(&blocks[0]);
+                        push(&blocks[1]);
+                    }
+                    _ => {}
+                }
+                if direct
+                    .chain(branch_args)
+                    .any(|a| defined.contains(&func.dfg.resolve_aliases(a)))
+                {
+                    escapes = true;
+                    break;
+                }
+            }
+            if escapes {
+                break;
+            }
+        }
+        if escapes {
+            continue;
+        }
+        return Some((preheader, exit, region.into_iter().collect()));
+    }
+    None
+}
+
+/// Returns whether any loop was removed.
+pub fn run(func: &mut ir::Function) -> bool {
+    let mut changed = false;
+    'outer: loop {
+        let preds = predecessor_map(func);
+        for h in func.layout.blocks().collect::<Vec<_>>() {
+            if !func.layout.is_block_inserted(h) {
+                continue;
+            }
+            let Some((preheader, exit, region)) = dead_loop(func, h, &preds) else {
+                continue;
+            };
+            if crate::tunables::unroll_debug() {
+                eprintln!("[dead_loop] {:?} -> {:?} ({} blocks)", h, exit, region.len());
+            }
+            let Some(term) = func.layout.last_inst(preheader) else { continue };
+            retarget(func, term, exit);
+            for b in region {
+                if func.layout.is_block_inserted(b) {
+                    func.layout.remove_block_and_insts(b);
+                }
+            }
+            changed = true;
+            continue 'outer;
+        }
+        break;
+    }
+    changed
+}
