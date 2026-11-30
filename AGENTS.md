@@ -6486,3 +6486,11 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   - measured, so it was reverted. (c) `licm::sret_slots` was already correct
   (matches `Call`/`CallIndirect` and uses `*args` + `sig.params`), so the note
   was stale.
+- **merge_blocks param joins, diagnosed**: allowing parameter-carrying joins to
+  merge adds 39 merges (395 -> 434) on `t_vectorize_fold` but drops `paddd` and
+  `paddq` to **0** (from 2). Excluding merges *into the entry block* does not
+  help (still 0), so the breakage is a merge **inside the loop body** (e.g.
+  `block6 into block5`), which destroys the multi-block chain the reduction
+  matcher (`body_chain_checked`) needs. A proper fix must skip param joins inside
+  a natural loop (needs loop analysis in the pass), which is a larger change. The
+  guard therefore stays; the diagnostic env gate was reverted.
