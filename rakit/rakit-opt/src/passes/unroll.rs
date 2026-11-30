@@ -1471,11 +1471,18 @@ fn lane_enabled() -> bool {
 /// multiply per iteration. Only fires for a constant trip count divisible by
 /// `F`; otherwise it bails and the caller keeps the clone-based path.
 fn apply_lanes(func: &mut ir::Function, plan: &Plan, li: &LaneInfo) -> bool {
-    const F: u64 = 2;
     let b = li.bound;
-    if b == 0 || b % F != 0 {
+    if b == 0 {
         return false;
     }
+    // Widest lane count that divides the trip count. Only even factors are
+    // considered: `i | 1` stays linear in the lane step exactly when each lane
+    // keeps a fixed parity, which is what turns the forcing term into a
+    // constant add. Measured order on the LCG kernels: 6 < 2 < 4.
+    let cap = crate::tunables::lane_factor();
+    let Some(F) = [6u64, 4, 2].into_iter().filter(|f| *f <= cap).find(|f| b % f == 0) else {
+        return false;
+    };
     let c = li.c;
     let header = plan.header;
     let body = plan.body;

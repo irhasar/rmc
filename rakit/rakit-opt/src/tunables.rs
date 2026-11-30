@@ -192,6 +192,18 @@ pub fn unroll_clone() -> bool {
 /// independent iterations, which is what keeps a latency-bound kernel's
 /// execution units busy; it does not shorten a carried dependency chain, so the
 /// affine paths keep their own (much larger) factor.
+/// Widest lane count the LCG transform may split a loop into
+/// (`RAKIT_LANE_FACTOR`, default 6). The pass takes the largest even factor that
+/// divides the trip count, so this only caps the search; each lane carries its
+/// own accumulator and forcing term, which is what bounds it in practice.
+pub fn lane_factor() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_LANE_FACTOR") {
+        Some(v) => v.parse().unwrap_or(6).max(1),
+        None => 6,
+    })
+}
+
 pub fn clone_factor() -> u64 {
     static V: OnceLock<u64> = OnceLock::new();
     *V.get_or_init(|| match var("RAKIT_CLONE_FACTOR") {
