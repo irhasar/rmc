@@ -6568,3 +6568,18 @@ operands. Needs module/`Context` access in the pass (it currently takes
 **First step for either**: confirm `MachBuffer` can emit a rip-relative reference
 to a pool entry local to the function, and that `ObjectBuilder` can add the
 `.rodata` blob with the right alignment.
+**Feasibility: CONFIRMED.** A per-function constant pool is implementable with
+existing pieces:
+- `Amode::RipRelative { target: MachLabel }` (`isa/x64/inst/args.rs:432`),
+- `LabelUse::PCRel32` (32-bit PC-relative, `isa/x64/inst/mod.rs:1629`),
+- `MachBuffer::{get_label, bind_label, put_data, put4}`.
+The **jump table** already does exactly this pattern in
+`isa/x64/inst/emit.rs:700-756`: `let lbl = sink.get_label();` -> emit
+`leaq ... Amode::rip_relative(lbl)` -> `sink.bind_label(lbl, ctrl)` ->
+`sink.put4(..)` per entry. So a `const64` pseudo can be emitted the same way:
+allocate a label per constant, emit the ALU op with `Amode::rip_relative(lbl)`,
+then after the block emit `bind_label(lbl)` + `put_data(&c.to_le_bytes())`.
+**Next step (implementation)**: add `Inst::AluConst64 { op, size, src, dst, c }`
+in `isa/x64/inst/mod.rs`, emit it in `emit.rs` (mem64 rip-relative operand +
+pool entry), and add a `lower.isle` rule turning `(iadd x (u64_from_iconst c))`
+with a non-i32 `c` into it. Then A/B p8 (full std rebuild both sides).
