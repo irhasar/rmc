@@ -99,6 +99,37 @@ lane type; packed-mnemonic assertions in `regressions.sh`). **h_simd 1.29 →
 1.10 → 1.06. The `_mm_*` bodies are now small enough to inline, so
 `pmullw`/`paddw` appear directly in the caller.
 
+**Session (2026-11-30, `block_mem_forward` pass) — LANDED, p2 2.49→2.25.**
+New `rakit-opt/src/passes/block_mem_forward.rs` (runs after `StoreForwardPass`).
+Within a block it forwards an access to `(base, offset, type)` to the most
+recent access with the exact same key when no intervening store can alias it
+(a store through a different base, an opaque store, a call or a fence clears
+every fact). Addresses are canonicalized (`iadd(base, iconst)` folded into
+`base+offset`) because the egraph folds addressing modes only *after* our
+pipeline runs. It then carries facts forward along **single-predecessor
+edges** (the predecessor dominates the block, so the fact values are live);
+multi-predecessor blocks and loop headers start empty.
+- **Why it works where the egraph doesn't:** the egraph alias analysis
+  (`vendor/rakit-codegen/src/alias_analysis.rs`) keys `last_store` per alias
+  *region* (per base address), so a store to `p+0` resets the region and a
+  later `load p+16` misses the earlier `load p+16`. This pass keys per
+  `(base, offset, type)`.
+- **The SipHash win:** `Hasher::c_rounds`' round body is a chain of
+  single-predecessor blocks all touching the same pointer (`resolve_aliases`
+  unifies the per-block base values, which are `v1 -> v0`, `v11 -> v0`, …), so
+  the whole chain forwards from the first store. `c_rounds` loads: **18 -> 4**
+  (4 = the loop-carried reloads block1 does each iteration; a loop fixpoint
+  would need the header to inherit from the latch, out of scope).
+- **Measured (interleaved A/B, min-of-11):** p2_mem **2.49 -> 2.25**,
+  p4_simd 1.10 -> 1.08, p9_u64f32 1.06 -> 1.04, h_simd 1.18 -> 1.11; p1/p3/p5/
+  p7/p8 unchanged. Output identical to LLVM on the full p-suite + h-suite;
+  `regressions.sh` green. Commits `41646d4` (block-local) + `e9bf09f`
+  (cross-block).
+- **Soundness:** single predecessor ⇒ that predecessor dominates the block, so
+  inherited fact values dominate every use; the transfer function is
+  conservative (any possible alias clears). Loop headers (≥2 preds, or a
+  back-edge-only pred processed after the block) start empty.
+
 **Root cause of the p2/h_mem std gap, located exactly** (this session). The
 SipHash round loop (`core::hash::sip::Hasher::write`) reloads all four state
 words from `v0+0/+8/+16/+24` every round, even though each was just stored:
