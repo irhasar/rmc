@@ -142,6 +142,21 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, SipHash quantified) — the p2 target in one number
+- Micro benchmark (`DefaultHasher` over 200k u64 x 20 rounds, identical output
+  `6463312028819635548`): **rakit 44.0 ms vs LLVM 10.0 ms (4.4x)**.
+- `main` instruction count: **386 (rakit) vs 177 (LLVM)**; `(%rsp)` references:
+  **154 vs 5**. So the hash gap is stack traffic, not a missing instruction.
+- The CLIF dump (`RAKIT_DEBUG=1 --emit=llvm-ir`, dumps land in `<out>.rakit/`)
+  shows `main` with **80 loads and 70 stores** over `ss8` at offsets 0/32/40/48/56
+  - the four-word Sip state round-trips through memory every round.
+- `rakit-opt/src/passes/store_forward.rs` already has `Bases { private_slots,
+  ptr_bases, loaded, confined, prov }` and a cross-block must-analysis, but the
+  Sip state slot is classified as escaping (its address reaches a call before
+  inlining and/or a block parameter), so nothing is forwarded. **Next target:
+  let `store_forward` follow an address through block parameters** (the earlier
+  bail-out was added to fix a real miscompile, so the fix is to map the
+  parameter to its slot instead of giving up).
 ## Session (2026-11-24, sret-aware escape analysis in LICM) — LANDED, neutral
 - `licm.rs` treated an address passed to *any* call as escaped, so a `Vec`
   built by `vec![]` (returned through an `sret` pointer) counted as escaping and
