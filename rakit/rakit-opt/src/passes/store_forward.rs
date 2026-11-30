@@ -815,6 +815,13 @@ fn record_store(
     // store itself is worth recording: a store the pass does not track (not in
     // `loaded`, or an atomic store) still writes the bytes, so a stale fact must
     // not survive it.
+    let store_base_is_heap = match base {
+        Base::Ptr(p) => {
+            let mut found = false;
+            for_each_provenance_slot(func, p, |_| found = true) && !found
+        }
+        Base::Slot(_) => false,
+    };
     let (start, end) = (off, off + i64::from(ty.bytes()));
     avail.retain(|&(b, o), &mut (_, prev_ty)| {
         if b == base {
@@ -833,6 +840,10 @@ fn record_store(
                 };
                 inside(base, off, ty) && inside(b, o, prev_ty)
             }
+            // A store through a pointer with no stack-slot provenance is a heap
+            // store: it cannot reach a private stack slot (whose address never
+            // escapes), so a private slot fact survives it.
+            (None, Some(_)) if store_base_is_heap => true,
             _ => false,
         }
     });
