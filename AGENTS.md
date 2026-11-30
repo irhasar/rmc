@@ -6395,3 +6395,29 @@ OUTSTANDING (each needs a fixture + difftest gate; do NOT rush):
   differing stdout); `bench/regressions.sh` mnemonic checks lack function attribution.
 - Minor perf: `merge_blocks` rejects param joins before substitution; `unroll::analyze`
   rebuilds the CFG per candidate; `licm::sret_slots` mis-indexes indirect-call operands.
+
+## Session (2026-11-30, `rakit-exp16`) — opt-level refactor + difftest hardening (DONE)
+Two review findings closed, built, difftested, pushed:
+- **`-C opt-level` replaces `RAKIT_MODE`** (`d710045`). `opt-level=0` now skips the
+  backend egraph AND the Rakit pass layer + inliner (fastest build / debug);
+  `1/2/3/s/z` run the full pipeline. Gate moved to a `OnceLock` set from opt-level
+  in `build_isa` (`tunables::set_optimize_for_runtime`). Fixes the Cargo
+  artifact-reuse bug (Cargo fingerprints `opt-level`, not the old env var).
+  `RAKIT_FASTALLOC` stays an explicit opt-in. Verified: opt3 runs passes
+  (`[dead_loop]` x3), opt0 skips (0), both correct; difftest 13 OK.
+- **`bench/difftest.sh` compares stdout+stderr byte-for-byte** (`32ee5aa`),
+  instead of `$(cmd 2>&1)` which merged stderr and stripped trailing newlines.
+
+STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest gate):
+- vectorize.rs reductions: (a) exit reads a loop-defined value (`i2`) via dominance
+  -> escape check over `{h,b}`/`{h}+chain`; (b) bottom-tested `apply_reduction_rot`
+  runs the body once for `start >= n` unsigned (incl. "negative" start) -> route
+  to the scalar header, do NOT skip; (c) reduction path ignores `body_chain_checked`
+  lengths -> carry them and cap the vector bound at `min(n, lens..)`.
+- licm.rs: pre-loop call returning a stack alias is untracked -> treat opaque
+  stores as writing slots with an unproven escape.
+- unroll.rs clone: cloned iterations skip header condition writes -> reject unless
+  header is pure / values invariant or remapped per copy.
+- regressions.sh: mnemonic checks lack function attribution.
+- Minor perf: `merge_blocks` param joins, `unroll::analyze` CFG rebuild,
+  `licm::sret_slots` indirect-call operand indexing.
