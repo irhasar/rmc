@@ -1,3 +1,27 @@
+## Session (2026-11-24, p4 sections) — the `fold` loop is the vectorizer's blind spot
+Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
+
+| section | M | L | ratio |
+|---|---|---|---|
+| trig (sin+cos into a,b) | 41.0 | 36.8-37.8 | 1.10 |
+| dot (`s += a*b + abs(a-b)`) | 4.47 | 3.62 | 1.23 |
+| bits (map to u32) | 9.2-9.7 | 8.7-9.0 | 1.06 |
+| **fold (`c.iter().fold(0, ^)`, 4M)** | **2.38** | **0.41** | **5.8** |
+
+- The fold loop is not vectorized at all: `RAKIT_VEC_DEBUG=1` prints
+  `skip block0: NotEqual does not test the induction variable`. `match_header`
+  in `vendor/rakit-codegen/src/vectorize.rs` only accepts
+  `ult i, n` / `ugt n, i`, but `iter()`/`fold()`/`sum()` lower to a **pointer**
+  induction variable compared with `ne ptr, end`.
+- Fixing it needs: accept `ne` (and `eq` on the false edge), take the trip bound
+  from the compared pointer, and use the iv's constant step (`elem_size`, not 1)
+  in the guard `i + 4*step <= end` and in the tail. The vector load at byte
+  offset `i` is already the right shape, so this is a contained change in our
+  own pass - a much better target than the allocator, and it generalises to
+  every `iter().sum()`/`fold()` in real code.
+- Also note p4's largest absolute gap is trig (4 ms), which is sincos-fused and
+  unrolled on both sides; `dot` is the `addss` latency chain.
+
 ## Session (2026-11-24, regalloc instrumentation) — where the spills are
 - New knob `RAKIT_REGALLOC_DEBUG=1` (vendored `src/machinst/compile.rs`, flag
   cached in a `OnceLock`): prints, per function that spills,
