@@ -142,6 +142,21 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, two more call-path negatives)
+- **Direct call for a constant function value** (`abi/mod.rs`, the `None`
+  arm of the call-target match): rewriting `func_addr` + `call_indirect` into
+  `call func_ref` when the callee is a constant is sound and compiles, but it
+  is **neutral** on p9/p4/p3 (31.8 vs 31.9, 61.5 vs 61.9, 54.1 vs 53.9) and it
+  does not touch `sinf`, which is a *direct* call already - Cranelift lowers an
+  external call in PIC mode as `mov sym@GOTPCREL(%rip),%rax; call *%rax`, one
+  instruction more than LLVM's `call sym@PLT`. Reverted (dead weight without a
+  measured win).
+- **`is_pic = false` for AOT** (`src/lib.rs`): would make external calls a
+  direct `call rel32`, but linking a non-PIC user crate against the PIC std
+  rlibs fails (`rust-lld: too many errors`, relocation overflow). Making it
+  work means rebuilding the whole std sysroot with `is_pic = false`, and the
+  upside is at most a couple of percent on call-bound loops, so it is not worth
+  the risk. Reverted.
 ## Session (2026-11-24, SipHash quantified) — the p2 target in one number
 - Micro benchmark (`DefaultHasher` over 200k u64 x 20 rounds, identical output
   `6463312028819635548`): **rakit 44.0 ms vs LLVM 10.0 ms (4.4x)**.
