@@ -722,7 +722,15 @@ fn match_reduction(func: &Function, h: Block) -> Option<RPlan> {
     // The body may be split by bounds checks (`for i in 0..n { acc ^= v[i] }`):
     // follow the chain from the true edge back to the header, as the map path
     // does, and treat its last block as the latch.
-    let (chain, _lens) = body_chain_checked(func, s0, h)?;
+    let (chain, lens) = body_chain_checked(func, s0, h)?;
+    // A reduction whose body is split by bounds checks reads `v[i]` under
+    // `i < v.len()`, but the vector prefix is bounded by the trip count `n` and
+    // could read past `v.len()` when `n > len`. Until the bound is capped at
+    // `min(n, len..)`, keep such reductions scalar rather than risk an
+    // out-of-bounds vector load.
+    if !lens.is_empty() {
+        return None;
+    }
     let b = *chain.last()?;
     let (cc, cx, cy) = icmp_parts(dfg, cond)?;
     let n_side = match cc {
