@@ -6360,3 +6360,38 @@ current (correct) clone path. This is a *new* emission path in `apply_partial`,
 ~200–300 lines, higher risk than the guard/factor tweaks. Deferred because the
 sandbox reset twice this session; land it only with incremental commits + the
 full `./y.sh test` green gate.
+
+## Session (2026-11-30, `rakit-exp16`) — code-review remediation: 6 fixed, 13 outstanding
+Fixed + committed (`c4d01cb`, `e752d8e`, pushed):
+1. bounds_check: BCE debug dump -> private `O_EXCL` temp file (CWE-59).
+2. block_mem_forward: forward only `Opcode::Load`/`Store` (atomic_load/store share the
+   plain formats but are SeqCst -> must clobber).
+3. store_forward: keep a private-slot fact across a heap store only when the slot is in
+   `private` (not escaped).
+4. simd: shift by `extractlane(yv,0)` (scalar count) not the vector.
+5. dead_loop: require `is_pure(header)` too.
+6. dead_loop: require `advances_counter_by_one` (header compares a counter to a
+   loop-invariant bound with ==/!=/</<=, back edge `i+1`); non-terminating loops are
+   kept (verified: `while i != 3 { i += 2 }` now hangs like LLVM).
+Verified: build OK; atomic + condition-store fixtures match LLVM; difftest 13 OK.
+
+OUTSTANDING (each needs a fixture + difftest gate; do NOT rush):
+- vectorize.rs reductions (3):
+  (a) `match_reduction_rot`: exit block may read a loop-defined value (`i2`) directly
+      via dominance; the vector-only path does not define it. Add an escape check over
+      loop-defined values read outside `{h,b}` (regular + branch args), allowing only
+      the exit's `acc2` argument. Same for `match_reduction` (`{h}+chain`).
+  (b) negative start / index wrap: `apply_reduction_rot` unsigned tail check drops an
+      element for `start = -1`; require `start < n` unsigned (else enter scalar header).
+  (c) bounds bypass: reduction path ignores `body_chain_checked` lengths; carry them in
+      RPlan/RPlanRot and cap the vector bound at `min(n, lens..)`.
+- licm.rs: pre-loop call returning a stack alias is untracked -> a store through it does
+  not veto hoisting. Treat opaque stores as writing slots with an unproven escape.
+- unroll.rs clone: cloned iterations skip condition writes in the header; reject cloning
+  unless the header is pure / its values are invariant or remapped per copy.
+- Cargo mode reuse: `RAKIT_MODE` is not in a Cargo-tracked flag; add it (and
+  `RAKIT_FASTALLOC`) to RUSTFLAGS so switching modes rebuilds.
+- Harness: `bench/difftest.sh` merges stderr and strips trailing newlines (can pass on
+  differing stdout); `bench/regressions.sh` mnemonic checks lack function attribution.
+- Minor perf: `merge_blocks` rejects param joins before substitution; `unroll::analyze`
+  rebuilds the CFG per candidate; `licm::sret_slots` mis-indexes indirect-call operands.
