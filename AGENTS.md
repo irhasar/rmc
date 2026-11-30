@@ -6518,3 +6518,19 @@ M wins p1/p5/p6/p7, near-parity p3/p4/p9, loses p2/p8; size ~11% under LLVM
 everywhere. This is a **snapshot, not an A/B**: RREPS=5 is noisy and the
 pre-`381300c` compiler was not rebuilt for comparison (that would need a std
 rebuild), so the `merge_blocks` change's runtime effect is unmeasured.
+### merge_blocks loop-aware: proper A/B (full std rebuild both sides)
+Both compilers had `rm -rf build/stdlib_target` + `./y.sh build --sysroot rakit`;
+min of 7 runs. "old" = guard (all param joins rejected), "new" = loop-aware.
+| prog | old | new | delta |
+|---|---|---|---|
+| p1_arith  | 56.8 | 55.8 | -1.8% |
+| p2_mem    | 37.8 | 36.7 | -2.9% |
+| p3_calls  | 44.7 | 41.2 | **-7.8%** |
+| p4_simd   | 61.5 | 61.1 | -0.7% |
+| p5_inline |  6.3 |  5.6 | **-11.1%** |
+| p6_scalar |  6.3 |  5.8 | **-7.9%** |
+| p7_branchy| 34.9 | 35.0 | +0.3% (noise) |
+| p8_minmax | 22.5 | 22.4 | -0.4% |
+| p9_u64f32 | 31.7 | 31.7 |  0% |
+So the +25 merges are a real win (p3/p5/p6 largest), nothing regressed. Post-restore:
+build clean, difftest 14 OK, regressions.sh all fixtures pass.
