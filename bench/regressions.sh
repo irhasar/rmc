@@ -786,13 +786,21 @@ done
 # adds: `sum_u32` lowers to `paddd` and `sum_u64` to `paddq`, and neither appears
 # in the binary when the vectorizer is disabled (checked against
 # RAKIT_NO_VECTORIZE). That pins *this* fixture's iterator reductions.
+# Disassemble only the functions whose symbol label matches $2 (a regex), so a
+# mnemonic in another crate cannot satisfy an assertion meant for this fixture.
+# `objdump --disassemble=<sym>` is not reliable here, so scope by symbol label.
+sym_dis() {
+    objdump -d --no-show-raw-insn "$1" 2>/dev/null |
+        awk -v pat="$2" '/^[0-9a-f]+ <.*>:$/ { inpat = ($0 ~ pat); next } inpat { print }'
+}
+
 if command -v objdump >/dev/null 2>&1; then
-    if ! objdump -d "$TMP/t_vectorize_fold_M" --no-show-raw-insn 2>/dev/null | grep -q paddd; then
-        echo "[regression] t_vectorize_fold: no paddd (u32 fold reduction not vectorized)" >&2
+    if ! sym_dis "$TMP/t_vectorize_fold_M" t_vectorize_fold | grep -q paddd; then
+        echo "[regression] t_vectorize_fold: no paddd in this crate's fold (u32 fold reduction not vectorized)" >&2
         fail=1
     fi
-    if ! objdump -d "$TMP/t_vectorize_fold_M" --no-show-raw-insn 2>/dev/null | grep -q paddq; then
-        echo "[regression] t_vectorize_fold: no paddq (u64 fold reduction not vectorized)" >&2
+    if ! sym_dis "$TMP/t_vectorize_fold_M" t_vectorize_fold | grep -q paddq; then
+        echo "[regression] t_vectorize_fold: no paddq in this crate's fold (u64 fold reduction not vectorized)" >&2
         fail=1
     fi
 fi
@@ -828,7 +836,7 @@ fi
 # must bring the count back down, which also proves the count tracks the pass and
 # not the libc fallback.
 if command -v objdump >/dev/null 2>&1; then
-    wide=$(objdump -d "$TMP/t_unroll_clone_M" --no-show-raw-insn 2>/dev/null | grep -c sqrtsd)
+    wide=$(sym_dis "$TMP/t_unroll_clone_M" t_unroll_clone | grep -c sqrtsd)
     if ! env -u RAKIT_HOST_LLVM RAKIT_NO_UNROLL_CLONE=1 "$ROOT/rakit/dist/bin/rustc-rakit" \
         --target "$TARGET" -C opt-level=3 "$BENCH/tests/t_unroll_clone.rs" \
         -o "$TMP/t_unroll_clone_noclone" --edition 2021 >"$TMP/t_unroll_clone_noclone.compile" 2>&1; then
@@ -836,7 +844,7 @@ if command -v objdump >/dev/null 2>&1; then
         fail=1
         narrow=99
     else
-        narrow=$(objdump -d "$TMP/t_unroll_clone_noclone" --no-show-raw-insn 2>/dev/null | grep -c sqrtsd)
+        narrow=$(sym_dis "$TMP/t_unroll_clone_noclone" t_unroll_clone | grep -c sqrtsd)
     fi
     if [ "${wide:-0}" -lt 4 ]; then
         echo "[regression] t_unroll_clone: loop not cloned ($wide sqrtsd, want >= 4)" >&2

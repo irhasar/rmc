@@ -6470,3 +6470,11 @@ STILL OUTSTANDING (subtle; do one per fresh session with a fixture + difftest ga
   side-effecting header instruction would run only once. Verified: difftest 14 OK,
   `regressions.sh` all fixtures pass, `t_unroll_clone` still clones (17 vs 2
   `sqrtsd` with `RAKIT_NO_UNROLL_CLONE`).
+- **regressions.sh attribution (partial)**: added `sym_dis <bin> <regex>` which
+  disassembles only functions whose symbol label matches, and used it for the
+  `t_vectorize_fold` (paddd/paddq) and `t_unroll_clone` (sqrtsd) checks, so a
+  mnemonic in another crate cannot satisfy them. `objdump --disassemble=<sym>`
+  does not work in this image (returns nothing), hence the awk label scoping.
+  `t_simd_ops` stays binary-wide: its `pmullw` lives in
+  `core::core_arch::sse2::_mm_mullo_epi16`, not the fixture crate. The `$fx`
+  pmuludq loop is still binary-wide.
