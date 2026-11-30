@@ -1,3 +1,28 @@
+## Session (2026-11-24, chain clone unroller) — built, works, but not on the loop that needs it
+
+- **Implemented** a multi-block ("chain") clone unroller: `Plan.chain: Vec<Block>`
+  (execution order, `chain.last() == body`), built in `analyze` by walking back
+  from the back-edge block while every block has one predecessor, no parameters,
+  and length < 4; the header's arm is checked against `chain[0]`. `clone_body`
+  gained a shared value map (so a copy's later blocks see its earlier results)
+  and a block map (so a cloned branch stays inside its own copy); `apply_clone`
+  emits `factor - 1` copies of the whole chain and chains them.
+- **It compiles and it fires** — on the trig loop (`chain=3 len=34
+  allowed=true`), once `CLONE_MAX_INSTS` is raised from 32 to 64 (34 > 32, so the
+  body did not fit the old cap).
+- **But cloning that loop is a loss**: trig 40.4 -> 46.0 ms. The loop is
+  call-bound (`sin`/`cos` per element); duplicating the body adds guard and
+  I-cache cost without shortening anything. `clone_allowed` must reject chains
+  that contain calls.
+- **And the dot loop is never a candidate at all**: with `RAKIT_UNROLL_DEBUG=1`,
+  no `cand body`/`chain=` line in either pass order contains `Fadd`, so the
+  machinery never sees it. In the one earlier build where it did appear, its body
+  was `Iconst,Imul,Iadd,Load,Fsub,Fabs,Fadd,Fadd,Jump` while the header's arms
+  were two *other* blocks (a check block and the exit) — i.e. the chain head was
+  not the header's arm. That is the next thing to chase, not the clone emission.
+- Reverted (no measurable gain, one measured regression). Tree clean at `dcc64b5`;
+  p4t back to trig 40.4 / dot 14.15 ms.
+
 ## Session (2026-11-24, chasing the xmm spill) — two independent causes, both structural
 
 - **Cranelift spills loop-carried xmm values every back edge, in U as well as M.**
