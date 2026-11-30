@@ -21,6 +21,15 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   every `iter().sum()`/`fold()` in real code.
 - Also note p4's largest absolute gap is trig (4 ms), which is sincos-fused and
   unrolled on both sides; `dot` is the `addss` latency chain.
+- **Correction after the follow-up probe** (`/tmp/fold.rs`, both forms in one
+  binary): the pointer-IV is *not* the whole story. `for i in 0..n { b ^= c[i] }`
+  is 3.58 ms in M vs 0.25 in L (14x) while `c.iter().fold(0, ^)` is 2.38 vs 0.36
+  (6.6x), so the **reduction loop is not vectorized in either form**. The
+  vectorizer does have an `RPlan` reduction path (`emit_reduce` supports
+  `Bxor`/`Bor`/default `iadd`), so the matcher above it rejects this shape -
+  that is the thing to debug next (`RAKIT_VEC_DEBUG` output is dominated by
+  "not an i64 induction variable" from unrelated blocks, so it needs a
+  per-function/per-loop trace, not the current global one).
 
 ## Session (2026-11-24, regalloc instrumentation) — where the spills are
 - New knob `RAKIT_REGALLOC_DEBUG=1` (vendored `src/machinst/compile.rs`, flag
