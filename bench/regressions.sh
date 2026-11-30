@@ -107,6 +107,8 @@ check t_dead_loop 'h=9176300708003293423 s=2000'
 check t_volatile $'n=1000 loop=17230722056597992339\nn=17 loop=18156365728903607819\nn=1 loop=4953257914653313467\nn=0 loop=1469598103934665603\nv256 18004264572236793056\nv12 3735928559 305419896 3405691582\nv40 16438386427504056938\nv512 74bf1cf9249bb103\nvstk 1230'
 check t_copy_overlap $'N=16 shift=1 11664426682378596937\nback N=16 shift=1 12713388859568982132\nN=32 shift=1 774115827419797049\nback N=32 shift=1 5146083939088780532\nN=32 shift=7 16864641215232849398\nback N=32 shift=7 6744451032907730017\nN=48 shift=3 11240810308952937694\nback N=48 shift=3 9582033626409429593\nN=64 shift=1 4928807640131852377\nback N=64 shift=1 13460265805155334836\nN=64 shift=16 3546406609664978499\nback N=64 shift=16 14022381290388415283\nnonoverlap 1882637779704813251'
 check t_simd_mask $'i8x8 eq [-1, 0, -1, 0, -1, 0, -1, 0]\ni64x8 lt [0, 0, 0, -1, 0, -1, 0, 0]\ni32x8 lt [0, 0, 0, -1, 0, -1, 0, 0]\nu8x2 eq [255, 0]'
+# 128-bit elementwise SIMD must be one packed instruction, not per-lane scalar.
+check t_simd_ops '18405625565135892693'
 check t_volatile_dead 'written'
 check t_sf_huge_index '0 0 1'
 check t_ptr_store_alias '7 0'
@@ -793,6 +795,17 @@ if command -v objdump >/dev/null 2>&1; then
         echo "[regression] t_vectorize_fold: no paddq (u64 fold reduction not vectorized)" >&2
         fail=1
     fi
+fi
+
+# 128-bit elementwise SIMD intrinsics must emit packed instructions, not a
+# per-lane scalar loop. A scalarized lowering has none of these mnemonics.
+if command -v objdump >/dev/null 2>&1; then
+    for op in paddw pmullw pand addps mulpd; do
+        if ! objdump -d "$TMP/t_simd_ops_M" --no-show-raw-insn 2>/dev/null | grep -q "\b$op\b"; then
+            echo "[regression] t_simd_ops: no $op (128-bit SIMD op scalarized)" >&2
+            fail=1
+        fi
+    done
 fi
 
 # If-conversion of a bare `if` (no `else`) has no stable byte-level marker: the
