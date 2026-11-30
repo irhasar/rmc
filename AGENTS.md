@@ -1,3 +1,28 @@
+## Session (2026-11-24, attribution) — p2's hash gap is 2/3 frozen SipHash
+- **Experiment (negative, reverted):** `canonicalize_param_addresses` in
+  `store_forward` - rewrite a stack address threaded through block parameters to
+  one `stack_addr` in the entry block, so `analyze` stops treating the edge as an
+  escape. It works (2-3 params in 2 functions) but changes **nothing**: p2 sort
+  12.1 vs 12.5 ms and the partition's `(%rsp)` count is identical (909), same for
+  `sort_unstable` (2651). So the remaining stack traffic in the partition is
+  **regalloc spills, not slot accesses** - the loop keeps `ptr`, `num_stored` and
+  a write cursor in memory and reloads them 2-3x per iteration. Do not re-try
+  address canonicalization as a fix for p2.
+- **Attribution for the hash half of p2** (same program, default vs identity
+  `Hasher`): with SipHash M 21.8-23.1 / L 7.6-9.0 (2.6x); with an identity hasher
+  M 7.2-8.3 / L 4.1-5.6 (1.6x). So **~14 of the 21.8 ms is SipHash**, and
+  `SipHasher13::write_u64` is *not* generic - it is frozen in the prebuilt
+  libstd, so no rakit pass or knob can reach it. The residual 1.6x is the
+  hashbrown probe (generic, regalloc-bound).
+- **Consequence:** every remaining gap now needs one of two things, both of which
+  were out of scope under the "no big build" rule: a **std rebuild** (p3 fmt
+  1.67x, two thirds of p2's hash) or **regalloc work in `vendor/rakit-codegen`**
+  (p2 sort 3.0x, p8 1.17x, p4 bits 1.07x). Pass-level and knob-level levers are
+  exhausted and documented above.
+- Machine: 16 GB RAM, 4 cores, no cgroup limit (13.4 GB available), so an
+  incremental `./y.sh build` peaks far below the limit - the historical crashes
+  were a 2^32-iteration test buffer and toolchain wipes, not the std build.
+
 ## Session (2026-11-24, diagnostics) — where the last four gaps actually are
 Split each benchmark by section (temporary `/tmp` copies that self-time) and
 A/B'd the knobs. Every remaining gap is either frozen-std codegen or regalloc;
