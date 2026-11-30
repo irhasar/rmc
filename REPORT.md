@@ -3461,3 +3461,30 @@ Rakit unggul jauh di p1/p5/p6/p7 (p5/p6 ~9x lebih cepat), seimbang di
 p4/p8/p9 (1,08–1,28), dan masih kalah di p2/p3 yang terikat codegen std
 (SipHash non-generik beku di libstd, partisi sort menyimpan `&mut
 PartitionState` di slot, `core::fmt`+`alloc` non-generik) — bukan pass.
+
+### 33.8 Lowering SIMD 128-bit: satu instruksi packed, bukan per-lane
+
+**Bug besar ditemukan lewat disassembly `_mm_srli_epi16::<3>`**: badannya
+memuat 8 kali `movzwq/shr/mov` per lane (skalar), bukan satu `psrlw`. Ternyata
+jalur vektor di `simd.rs` hanya ada untuk vektor 32-byte (jalur "half"); untuk
+vektor 16-byte (`__m128i`), `simd_add/sub/mul/and/or/xor/shl/shr` jatuh ke
+`simd_pair_for_each_lane` — **setiap** `_mm_add_epi16`, `_mm_and_si128`,
+`_mm_mullo_epi16`, `_mm_srli_epi16`, `_mm_xor_si128` diskalarisasi per lane
+(nol `paddw`/`pand`/`pmullw` di objek).
+
+**Perbaikan (`simd.rs::simd_try_vector_binop`):** untuk vektor 16-byte di
+x86_64/aarch64, emit satu instruksi packed (`band/bor/bxor/iadd/isub/imul/fadd/
+fsub/fmul/fdiv/ishl/ushr/sshr`) pada tipe vektor. Jalur per-lane tetap dipakai
+untuk f16/f128, perkalian i8/i64 (tidak ada di SSE2), div/rem integer, dan shift
+non-seragam (shift packed memakai satu count untuk semua lane, jadi hanya
+`splat` atau `vconst` yang lane-nya seragam yang layak).
+
+**Verifikasi:** `bench/tests/t_simd_ops.rs` (semua op × tipe lane: i8/i16/i32/i64
+add/sub/mul/and/or/xor, shift termasuk `srai`, f32/f64 add/sub/mul/div) —
+keluaran **identik dengan LLVM** (18405625565135892693), dan `regressions.sh`
+meng-assert mnemonic `paddw/pmullw/pand/addps/mulpd` ada di biner. Karena badan
+`_mm_*` kini kecil, ia ikut ter-inline sehingga `pmullw`/`paddw` muncul langsung
+di pemanggil.
+
+**Dampak terukur:** h_simd 1,29 → **1,18**; p2_mem 2,65 → **2,44** (probe
+hashbrown memakai `_mm_and_si128` yang tadinya diskalarisasi); p9 1,10 → **1,06**.

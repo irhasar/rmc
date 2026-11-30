@@ -45,15 +45,16 @@ hoisting it (LLVM 0.4).
 
 | program | L wall | M wall | M/L | note |
 |---|---|---|---|---|
-| p1_arith | 81.6 | 56.3 | **0.69** | |
-| p2_mem | 15.9 | 40.6 | 2.65 | std-bound (SipHash + sort regalloc) |
-| p3_calls | 37.0 | 49.4 | 1.34 | std-bound (`core::fmt`+`alloc`) |
-| p4_simd | 55.6 | 60.1 | **1.08** | was 1.19; `fold` loop 2.5→0.6 ms |
-| p5_inline | 57.5 | 6.4 | **0.11** | |
-| p6_scalar | 57.5 | 6.4 | **0.11** | |
-| p7_branchy | 43.4 | 35.0 | **0.82** | |
-| p8_minmax | 17.8 | 22.6 | **1.28** | was 1.42; lane F=6→4 |
-| p9_u64f32 | 29.7 | 32.1 | 1.10 | libcall-bound (`sinf`) |
+| p1_arith | 81.3 | 56.1 | **0.69** | |
+| p2_mem | 16.0 | 40.1 | 2.44 | std-bound; was 2.65 (SIMD packed) |
+| p3_calls | 36.6 | 49.4 | 1.35 | std-bound (`core::fmt`+`alloc`) |
+| p4_simd | 54.9 | 60.4 | **1.10** | was 1.19; `fold` loop 2.5→0.6 ms |
+| p5_inline | 57.5 | 6.5 | **0.11** | |
+| p6_scalar | 57.6 | 6.4 | **0.11** | |
+| p7_branchy | 42.4 | 35.1 | **0.82** | |
+| p8_minmax | 17.8 | 23.0 | **1.29** | was 1.42; lane F=6→4 |
+| p9_u64f32 | 30.0 | 31.7 | **1.06** | libcall-bound; was 1.10 |
+| h_simd | 2.0 | 2.3 | 1.18 | was 1.29 (SIMD packed) |
 
 The rest of p4's gap is the `sincosf` trig loop (41 vs 38, libcall-bound) and
 the `dot` loop (4.5 vs 3.6, `addss` latency chain); `bits` is at parity.
@@ -81,6 +82,22 @@ F=2 23.4 ms** (LLVM 17.9). Selection order is now `[4,6,2]` filtered by the
 1.42 → **1.28**. Hoisting `C^F` into the prologue was tried and reverted: the
 egraph/ISel rematerialises the constant as a memory-operand `imul` regardless,
 so the disassembly and timing were unchanged.
+
+**128-bit SIMD elementwise ops now emit packed instructions** (`simd.rs`
+`simd_try_vector_binop`). Only the 32-byte half path emitted vector ops, so
+`simd_add/sub/mul/and/or/xor` on a 16-byte vector fell into
+`simd_pair_for_each_lane` — every `_mm_add_epi16`, `_mm_and_si128`,
+`_mm_mullo_epi16`, `_mm_srli_epi16`, `_mm_xor_si128` was **scalarized lane by
+lane** (zero `paddw`/`pand`/`pmullw` in the object). Fix: for a 16-byte vector
+on x86_64/aarch64, emit one packed op (`band/bor/bxor/iadd/isub/imul/fadd/fsub/
+fmul/fdiv/ishl/ushr/sshr`) on the vector type; keep the per-lane path for
+f16/f128, i8/i64 multiply, integer div/rem, and non-uniform shifts (packed
+shifts take one count, so only a `splat`/lane-uniform `vconst` qualifies).
+Verified byte-identical to LLVM on `bench/tests/t_simd_ops.rs` (every op ×
+lane type; packed-mnemonic assertions in `regressions.sh`). **h_simd 1.29 →
+1.18, p2_mem 2.65 → 2.44** (hashbrown's `_mm_and_si128` was scalarized), p9
+1.10 → 1.06. The `_mm_*` bodies are now small enough to inline, so
+`pmullw`/`paddw` appear directly in the caller.
 
 **Negative / not changed:**
 - The fold loop is not unrolled 2x; the remaining 0.2 ms is loop overhead, not
