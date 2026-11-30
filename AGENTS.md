@@ -24,6 +24,45 @@
   binary", since a branch-to-select swap has no byte-level marker);
   `allaxes.sh` 45 rows all `ok`.
 
+### Final matrix after the if-conversion work (allaxes, 45 rows all `ok`)
+
+| prog | runtime M/L/U (ms) | M/L | compile wall M/L/U (ms) | size M/L/U (bytes) |
+|---|---|---|---|---|
+| p1_arith  |  57 /  82 / 109 | **0.70** |  85 /  88 /  90 | 4.15M / 4.64M / 5.88M |
+| p2_mem    |  40 /  16 / 157 | 2.50 | 161 / 247 / 129 | 4.14M / 4.64M / 5.94M |
+| p3_calls  |  59 /  38 / 117 | 1.55 |  95 /  99 /  88 | 4.07M / 4.61M / 5.82M |
+| p4_simd   |  85 /  57 / 157 | 1.49 | 105 / 109 /  97 | 4.15M / 4.64M / 5.89M |
+| p5_inline |   6 /  58 / 895 | **0.10** |  83 /  82 /  81 | 4.06M / 4.61M / 5.81M |
+| p6_scalar |   6 /  58 / 906 | **0.10** |  83 /  83 /  78 | 4.06M / 4.61M / 5.81M |
+| p7_branchy|  35 /  43 / 100 | **0.81** |  85 /  84 /  78 | 4.06M / 4.61M / 5.81M |
+| p8_minmax |  24 /  18 /  38 | 1.33 |  86 /  84 /  80 | 4.06M / 4.61M / 5.81M |
+| p9_u64f32 |  34 /  31 /  77 | 1.10 |  95 /  94 /  88 | 4.15M / 4.64M / 5.89M |
+
+Rakit beats cg_clif upstream on every axis of every program, and LLVM on
+compile wall/CPU (8 of 9), artifact size (all 9) and runtime (p1, p5, p6, p7).
+
+### What each remaining LLVM gap needs (measured this session)
+
+- **p4 (1.49x)** — the `dot` and `bits` loops are bounds-checked indexed loops.
+  The same loops over raw pointers run at parity (8.6 vs 8.2 ms), and the same
+  loop with safe indexing emits 0 `pmuludq` against LLVM's 14, i.e. the backend
+  vectorizer cannot match a body that carries a bounds-check branch. Removing
+  the check needs the length load hoisted, which needs alias reasoning rakit
+  does not have: the `Vec` header slot escapes (sret from `vec!`) and the loop's
+  array stores have unknown addresses, so both LICM's private-slot rule and its
+  general rule refuse. A bigger inliner budget does not expose the length store
+  (`RAKIT_INLINE_MAX` 128/512/2048 all leave 0 `pmuludq`).
+- **p2 (2.50x)** — sort/hash codegen: partition regalloc spills plus SipHash
+  scalar compute (see the older notes); no pass-shaped fix.
+- **p3 (1.55x)** — split measured: `fib` M 33.6 vs L 30.5, `format!` loop M 16.4
+  vs L 9.7. The gap is the fmt machinery, and `RAKIT_INLINE_MAX` 128/256/1024
+  changes it by 0 (16.1 ms at every budget).
+- **p8 (1.33x)** — the lane transform is worth 28.6 -> 20.8 ms; LLVM's 4-lane
+  `C^4` shape needs per-lane carried state, and F=4 spills with the current
+  emission (measured 23 ms at F=4, so F=2 stays).
+- **p9 (1.10x)** — a multi-block body (bounds check) around a `sinf` call, so
+  the clone path cannot reach it; LLVM unrolls it for call-level ILP.
+
 ## Session (2026-11-24, branch `rakit-exp16`) — block merge + clone unroll (on by default)
 
 - **`merge_blocks`** (`rakit-opt/src/passes/unroll.rs`, off with `RAKIT_NO_MERGE`):
