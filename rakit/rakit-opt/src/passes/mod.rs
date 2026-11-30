@@ -1,5 +1,6 @@
 //! First-party optimization passes and their `Pass` adapters.
 
+pub mod block_mem_forward;
 pub mod bounds_check;
 pub mod dead_loop;
 pub mod div_test;
@@ -197,4 +198,5 @@ impl Pass for SincosPass {
     }
 }
 
+pub use block_mem_forward::BlockMemForwardPass;
 pub use memcpy_inline::MemcpyInlinePass;

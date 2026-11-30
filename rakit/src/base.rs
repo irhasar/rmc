@@ -222,6 +222,7 @@ pub(crate) fn compile_fn(
         .push(Box::new(rakit_opt::MemcpyInlinePass))
         .push(Box::new(rakit_opt::RecLoopPass))
         .push(Box::new(rakit_opt::StoreForwardPass))
+        .push(Box::new(rakit_opt::BlockMemForwardPass))
         .push(Box::new(rakit_opt::DivTestPass))
         .push(Box::new(rakit_opt::IfConvertPass))
         .push(Box::new(rakit_opt::UnrollPass))
