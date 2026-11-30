@@ -155,10 +155,19 @@ fn load_parts(
 
 /// Turn the conditional branch `inst` into an unconditional jump to `target`.
 fn make_jump(func: &mut ir::Function, inst: Inst, target: Block) {
+    // Keep the edge's arguments: the target may declare parameters, and every
+    // predecessor must pass exactly that many (`remove_constant_phis` asserts
+    // it, and a mismatch silently drops the values).
+    let args: Vec<ir::BlockArg> = match &func.dfg.insts[inst] {
+        ir::InstructionData::Brif { blocks, .. } => {
+            blocks[0].args(&func.dfg.value_lists).collect()
+        }
+        _ => Vec::new(),
+    };
     let mut pool = std::mem::take(&mut func.dfg.value_lists);
     func.dfg.insts[inst] = ir::InstructionData::Jump {
         opcode: Opcode::Jump,
-        destination: ir::BlockCall::new(target, [], &mut pool),
+        destination: ir::BlockCall::new(target, args, &mut pool),
     };
     func.dfg.value_lists = pool;
 }

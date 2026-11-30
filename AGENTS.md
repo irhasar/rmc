@@ -1,3 +1,29 @@
+## Session (2026-11-24, p4 phase-level diagnosis) — the dot loop was never the problem
+
+- **Corrects the earlier claim that p4's dot loop costs 10.8 ms of the gap.** Measuring a
+  dedicated dot-only program (`n = 4M`, cheap non-foldable fill) gives M **27.0**,
+  M+`RAKIT_BCE=1` **25.4**, L **24.0** — the dot loop is within 1.5 ms of LLVM. The old
+  number came from a staged program whose shape p4 does not have.
+- Isolated loops (`--target <host> -C opt-level=3`, same flags as the harness; each
+  includes a ~9-14 ms fill): sin loop M 34.5 / L 32.4 (**+2.1**), bits+fold with float
+  sources M 35.5 / L 30.2 (**+5.3**), bits+fold from integers M 14.0 / L 9.6 (**+4.4**).
+  Packed-op count on the last one: M **25**, L **189**. So p4's remaining ~14 ms is
+  diffuse — ~2 in the trig loop, ~2 in the dot loop, ~5 in the integer bits/fold loops,
+  ~5 in allocation/`memset`/`println` — and the biggest single item is the integer
+  `c[i] = (a[i].to_bits() ^ b[i].to_bits()) * K` store loop plus the xor fold, which
+  rakit emits scalar (`imul` + `mov` per element, with a bounds check) while LLVM does
+  4-wide.
+- **What that needs:** the backend vectorizer only matches store loops that read *one*
+  other array and reductions with *one* load and an integer combine. p4's bits loop has
+  two loads, a `xor` and a **u32 multiply** (no `pmulld` without SSE4.1), and the fill
+  shape `c[i] = f(i)` has no load at all (the `i` vector has to be synthesised). That is
+  a real extension of `vectorize.rs`, not a knob.
+- `make_jump` in `bounds_check.rs` now preserves the `ok` edge's arguments instead of
+  passing none. The pass already refuses checks whose `ok` block takes parameters, so this
+  is belt-and-braces; it does not fix the `remove_constant_phis` assertion (that one is
+  still open, and `RAKIT_BCE=1` still trips it on `t_unroll_clone`). Default codegen is
+  byte-identical (verified on the dot-only program), `regressions.sh` green.
+
 ## Session (2026-11-24, after close-out) — two more measured negatives, and why p4 is stuck
 
 Both experiments were built, measured, and reverted; the tree is byte-identical to
