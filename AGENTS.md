@@ -1,3 +1,20 @@
+## Session (2026-11-24, reduction probe 4) — the accumulator is not `hparams[1]`
+- Reading the matcher statically settles it: `match_reduction` assumed the
+  header is `(i, acc)`. For a reduction with a live value (`block3(i64, i32,
+  i32)`) rakit orders the params `(i, live, acc)`, so `acc = hparams[1]` picked
+  the *live* value and `acc2 = bargs[1]` was that same forwarded param, which
+  `binary()` rejects - the silent `?` at `let (aop, ax, ay) = binary(dfg,
+  acc2)?;`. (Probe 3's "never called" claim was a grep artefact; the entry
+  print does show `MR enter block3 n=3`.)
+- Applied the natural fix - accumulator = `hparams.last()`, extras =
+  `hparams[1..len-1]`, `init = pargs.last()`, `acc2 = bargs[len-1]`, and the
+  header edge in `apply_reduction` becomes `[i, extras.., total]` - and the
+  second loop **still** does not match (only `MR MATCH block2 extras=0`
+  appears), so there is at least one more assumption in the body between
+  `binary(acc2)` and the plan that depends on the two-param layout. Reverted.
+- Next: with the acc-position fix applied, print the resolved `acc`, `acc2`,
+  `aop`, `loads.len()`, `base`/`hoff` and the use counts for the 3-param loop;
+  the shape is otherwise identical to the 2-param loop that matches.
 ## Session (2026-11-24, reduction probe 3) — `match_reduction` is never reached
 - Correction to probe 2: with the `Extra` support in place and a fresh probe
   printing at the *entry* of `match_reduction` (`MR enter <block> n=.. insts=..`),
