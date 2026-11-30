@@ -324,11 +324,15 @@ fn hoist_from_loop(
     let mut store_bases: Vec<AddrBase> = Vec::new();
     let mut any_opaque_store = false;
     let mut loop_has_call = false;
+    // Slots a call in this loop writes through a `StructReturn` pointer.
+    let mut sret_written: alloc::collections::BTreeSet<crate::ir::StackSlot> =
+        alloc::collections::BTreeSet::new();
     for &block in &blocks {
         for inst in func.layout.block_insts(block) {
             let data = &func.dfg.insts[inst];
             if data.opcode().is_call() {
                 loop_has_call = true;
+                sret_written.extend(sret_slots(func, data, &addresses.points_into));
             }
             if data.opcode().can_store() {
                 match addr_base(func, data) {
@@ -396,7 +400,8 @@ fn hoist_from_loop(
                     // load itself: the backend vectorizer cannot match a body
                     // that reloads a `Vec` header on every iteration.
                     Some(AddrBase::StackSlot(s)) => {
-                        let call_may_write = loop_has_call && addresses.escapes.contains(&s);
+                        let call_may_write = loop_has_call
+                            && (addresses.escapes.contains(&s) || sret_written.contains(&s));
                         let lost_store_may_write = any_opaque_store
                             && addresses.escapes_to_memory.contains(&s);
                         !call_may_write
@@ -600,10 +605,18 @@ fn address_info(func: &Function) -> AddressInfo {
                 }
                 _ => None,
             };
+            // An address that only reaches a `StructReturn` argument is
+            // written by the callee but not kept, so it has not escaped.
+            let sret = if op.is_call() {
+                sret_slots(func, data, &points_into)
+            } else {
+                alloc::collections::BTreeSet::new()
+            };
             let kept: Slots = args
                 .iter()
                 .filter(|v| Some(func.dfg.resolve_aliases(**v)) != addr_operand)
                 .flat_map(|v| taint_of(*v, &points_into))
+                .filter(|s| !sret.contains(s))
                 .collect();
             // Successor arguments become block parameters, and the parameters
             // are judged where they are used. This runs for every branching
@@ -684,6 +697,45 @@ struct AddressInfo {
     /// For a value that *is* a stack address (possibly derived, possibly
     /// arrived through a block parameter), the slots it may point into.
     points_into: alloc::collections::BTreeMap<Value, alloc::collections::BTreeSet<crate::ir::StackSlot>>,
+}
+
+/// Slots whose address is passed as a `StructReturn` argument of `inst`.
+///
+/// A `StructReturn` pointer is written by the callee and not captured, so an
+/// address that only reaches one is not kept by the callee. Without this a
+/// `Vec` built by `vec![]` (which returns through an sret pointer) counts as
+/// escaping, and every load of its header stops being hoistable out of a loop
+/// that also makes calls.
+fn sret_slots(
+    func: &Function,
+    data: &InstructionData,
+    points_into: &alloc::collections::BTreeMap<
+        Value,
+        alloc::collections::BTreeSet<crate::ir::StackSlot>,
+    >,
+) -> alloc::collections::BTreeSet<crate::ir::StackSlot> {
+    let (sig, args) = match data {
+        InstructionData::Call { func_ref, args, .. } => {
+            (&func.dfg.signatures[func.dfg.ext_funcs[*func_ref].signature], *args)
+        }
+        InstructionData::CallIndirect { sig_ref, args, .. } => {
+            (&func.dfg.signatures[*sig_ref], *args)
+        }
+        _ => return alloc::collections::BTreeSet::new(),
+    };
+    let mut out = alloc::collections::BTreeSet::new();
+    for (i, param) in sig.params.iter().enumerate() {
+        if param.purpose != crate::ir::ArgumentPurpose::StructReturn {
+            continue;
+        }
+        let Some(v) = args.get(i, &func.dfg.value_lists) else {
+            continue;
+        };
+        if let Some(slots) = points_into.get(&func.dfg.resolve_aliases(v)) {
+            out.extend(slots.iter().copied());
+        }
+    }
+    out
 }
 
 /// Block that defines `value`, if it is defined by an instruction.

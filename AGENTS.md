@@ -142,6 +142,26 @@ Split p4 by section (`/tmp/p4t.rs`, same program with `Instant` between loops):
   "not an i64 induction variable" from unrelated blocks, so it needs a
   per-function/per-loop trace, not the current global one).
 
+## Session (2026-11-24, sret-aware escape analysis in LICM) — LANDED, neutral
+- `licm.rs` treated an address passed to *any* call as escaped, so a `Vec`
+  built by `vec![]` (returned through an `sret` pointer) counted as escaping and
+  every load of its header was blocked from hoisting out of a loop that also
+  made calls. p9's loop reloaded `a.ptr`/`a.len` from the stack every iteration
+  because of that.
+- Fix: a `StructReturn` argument is written by the callee and not captured, so
+  `sret_slots()` now removes those slots from the escaping set
+  (`collect_addresses`) and `hoist_from_loop` blocks hoisting only for slots a
+  call **in the loop** writes through an sret pointer. This matches LLVM's
+  `sret`/`nocapture` semantics.
+- **Verified by disassembly**: p9's loop went from
+  `mov 0x8(%rsp),%rax; mov 0x10(%rsp),%rsi` per iteration to `%rbx`/`%r13`
+  (two L1 loads per iteration removed).
+- **Runtime: neutral** (p9 32.0 -> 32.2, p4 62 -> 62.3, p8 21 -> 20.8, p3 55 ->
+  54.0, all inside noise). The loop is `sinf`-bound, so two loads do not show.
+  Kept because it is strictly less work and it unblocks vectorizer matches for
+  bodies that used to reload a `Vec` header.
+- **Soundness gate**: `./y.sh test --sysroot rakit` -> **65 suites, 0 failed**;
+  `regressions.sh` pass; `allaxes` 45/45 `ok`.
 ## Session (2026-11-24, p9 loop + non-PIE) — one dead end, one shared effect
 - p9's hot loop (`main` at opt-level 3) is:
   `xorps; cvtsi2ss i; mov i->rbx; mov sinf@GOT(%rip),%rax; call *%rax;
