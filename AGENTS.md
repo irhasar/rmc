@@ -1,3 +1,17 @@
+## Session (2026-11-24, naming + lane factor 8) — rebrand finished, F=8 rejected
+- The modified tree no longer names itself after the upstream technology:
+  `clif_setting` -> `rakit_setting` in `src/lib.rs`, the debug dump
+  `/tmp/bce_bad.clif` -> `.rakit`, and the CLIF/Cranelift wording in
+  `vendor/rakit-codegen/src/{licm,vectorize}.rs`, `rakit-opt/src/passes/
+  dead_loop.rs`, `src/lib.rs` and `bench/regressions.sh` -> RAKIT / RAKIT IR.
+  `cg_clif_upstream/` references stay: that tree is the unmodified baseline the
+  harness compares against and its binary path is real.
+- **Lane factor 8 rejected.** Added `8` to the candidate list and raised
+  `lane_factor()`'s default to 8: p8's loop then spills more (53 `(%rsp)` refs
+  and 9 imuls vs 38 and 7) and runs 24.7 vs 22.4 ms. Reverted; 6 stays.
+- Verified after the rename: `cargo build --release` clean, p2t output identical
+  to LLVM, `bench/regressions.sh` all fixtures pass.
+
 ## Session (2026-11-24, std rebuild) — a std rebuild changes nothing
 - Rebuilt the whole Rakit sysroot (`./y.sh build --sysroot rakit`, **14 s, peak
   3.9 GB of 16 GB**) and re-measured: p3b fmt 12.15 ms and p2t hash 22.6 /
