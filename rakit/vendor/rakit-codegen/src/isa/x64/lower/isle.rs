@@ -1035,6 +1035,24 @@ impl Context for IsleContext<'_, '_, MInst, X64Backend> {
         SyntheticAmode::ConstantOffset(mask_table)
     }
 
+    fn const64_poolable(&mut self, c: u64) -> Option<u64> {
+        // Constants that fit in an i32 immediate are cheaper as `lea disp32` /
+        // `imm32`, so leave those to the ordinary rules.
+        let signed = c as i64;
+        if (i32::MIN as i64..=i32::MAX as i64).contains(&signed) {
+            None
+        } else {
+            Some(c)
+        }
+    }
+
+    fn const64_pool_amode(&mut self, c: u64) -> SyntheticAmode {
+        let constant = self
+            .lower_ctx
+            .use_constant(VCodeConstantData::U64(c.to_le_bytes()));
+        SyntheticAmode::ConstantOffset(constant)
+    }
+
     fn ushr_i8x16_mask_for_const(&mut self, amt: u32) -> SyntheticAmode {
         // When the shift amount is known, we can statically (i.e. at compile
         // time) determine the mask to use and only emit that.

@@ -6618,3 +6618,27 @@ placeholder displacement and records its offset; after the last block in
 `machinst/compile.rs` bind one label per constant, `put_data(&c.to_le_bytes())`
 (8-byte aligned) and patch the displacements. That is the design decision to
 make first; do not emit the data inline.
+### x64 constant pool for large `iconst` add operands (LANDED)
+Implemented without a new `Inst` variant: the pool already existed
+(`SyntheticAmode::ConstantOffset(VCodeConstant)` + `VCodeConstantData::U64` +
+`MachBuffer::get_label_for_constant`). Three edits:
+1. `isa/x64/inst.isle`: `(decl pure partial const64_poolable (u64) u64)` +
+   `(extern constructor ...)` and `(decl const64_pool_amode (u64) SyntheticAmode)`
+   + `(extern constructor ...)`. **A `pure partial` needs
+   `extern constructor`, not `extern extractor`** (the latter panics in
+   `sema.rs:1129`); the Rust fn returns `Option<T>`.
+2. `isa/x64/lower/isle.rs`: the two methods (`const64_poolable` returns `None`
+   for constants that fit i32, so `lea disp32` keeps priority;
+   `const64_pool_amode` calls `lower_ctx.use_constant`).
+3. `isa/x64/lower.isle`: `(rule iadd_const64_pool 2 (lower (iadd (ty_32_or_64 ty)
+   x (u64_from_iconst c0))) (if-let c (const64_poolable c0)) (x64_add ty x
+   (RegMemImm.Mem (const64_pool_amode c))))`. Priority 2 beats the `lea` base
+   case (-5) and APX (1); the `if-let` must be pure.
+**Effect**: p8's lane loop drops from 23 to 13 `(%rsp)` refs and its lane
+constants become `add mem64(%rip)`; **p8 22.6 -> 21.9 ms (-3.5%)**.
+**Cost**: `add mem` puts the load in the dependency chain, so a constant add on a
+loop-carried chain regresses: **p5 5.6 -> 5.9 ms (+5%)** (its folded loop is
+`add(mul(acc,3^128), c)`). Everything else within noise; +~200 B per binary.
+Verified: build clean, difftest 14 OK, regressions.sh all fixtures pass.
+Possible future refinement: use the pool only when the constant has more than
+one use (a single `movabs` hoists for free).

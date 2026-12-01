@@ -94,6 +94,13 @@
 (rule iadd_base_case_32_or_64_lea -5 (lower (iadd (ty_32_or_64 ty) x y))
       (x64_lea ty (to_amode_add (mem_flags_trusted_data) x y (zero_offset))))
 
+;; A 64-bit constant that does not fit in an `i32` immediate is read from the
+;; constant pool (`addq mem64(%rip), %reg`) instead of being materialized into a
+;; register that regalloc would then have to keep alive or spill.
+(rule iadd_const64_pool 2 (lower (iadd (ty_32_or_64 ty) x (u64_from_iconst c0)))
+      (if-let c (const64_poolable c0))
+      (x64_add ty x (RegMemImm.Mem (const64_pool_amode c))))
+
 ;; APX: when the `has_apx` feature is enabled, use the NDD (new-data-
 ;; destination) form of `add` for 64-bit adds. Unlike the legacy two-operand
 ;; `add`, the NDD form writes its result to a fresh register encoded in the
