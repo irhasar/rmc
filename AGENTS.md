@@ -6711,3 +6711,18 @@ function bodies are machine code, not CLIF, and each CGU is compiled
 independently so `CguBodies` never contains another CGU's body. The only real
 route is MIR-level inlining (`-Zinline-mir` / `cross-crate-inline-threshold`),
 which is a front-end option the codegen backend cannot set.
+### Raising the MIR cross-crate inline thresholds: measured, no win (reverted)
+`build_system/build_sysroot.rs` **already** forces `-Zinline-mir` for the Rakit
+sysroot (with a comment: incremental compilation disables MIR inlining, which is
+a significant runtime regression). So "MIR-inline the std" is not an open lever.
+What was untried is the threshold pair. Added
+`-Zcross-crate-inline-threshold=1000 -Zinline-mir-threshold=200`, rebuilt the
+whole sysroot (46 s), and A/B'd **in the same run** (the box had drifted ~15%
+slower by then, so cross-run numbers are not comparable - always A/B in one run):
+p2_mem 43.5/42.4/42.5 (baseline std) vs **44.2/44.2/44.7** (higher thresholds),
+p3_calls 46.6/47.8 vs 46.5/46.9. So it is **2-3% slower on p2 and neutral on
+p3**, while the binary shrinks (4.13 MB -> 3.84 MB). Reverted; tree rebuilt from
+scratch and green (difftest 14 OK, regressions pass).
+This confirms the earlier finding that a std rebuild does not move these
+workloads: `SipHasher::write` is already MIR-inlined inside std, and the cost is
+the backend's codegen of that body, not a missing inline.
