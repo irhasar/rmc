@@ -6756,3 +6756,22 @@ patch without real escape analysis over loop-carried facts.
 Conclusion: p2's partition needs frontend SROA (keep the env fields in SSA
 values) - a multi-session change in `src/value_and_place.rs`/`analyze.rs`, and
 the only remaining route to p2. Everything cheaper is measured and closed.
+### store_forward fixpoint: works, sound, but neutral here (reverted)
+`cross_block_entry` was a single RPO sweep: a back edge is never visited before
+the loop header, so the header's meet was empty and no preheader store ever
+reached a loop body. Replaced it with an iterate-to-fixed-point loop (the meet
+is an intersection and `transfer` only adds facts, so it grows monotonically
+from the sound empty under-approximation; `MAX_ROUNDS = 8`).
+- It works: every function converges in **2 rounds** (`[cbe] .. rounds=2`).
+- It is **neutral on p2**: the partition's `(%rsp)` count stays 65 and the
+  binary is byte-identical in size, p2 36.6/36.8/36.5 vs 36.6/36.9/36.3 ms.
+- Reason: the partition function's environment slots are **mutually
+  referential**. `block3` does `store v8(=&ss8), ss0+16` and
+  `store v18(=&ss1), ss2+8`, so `ss8`/`ss1`'s addresses are written into
+  *memory* and `analyze` marks them escaping; once any member escapes the
+  environment is not a set of private slots, so nothing is forwarded.
+Reverted (neutral + the second round doubles the dataflow work). **The real
+fix for p2's partition is a bounded refinement of `analyze`: an address stored
+into another slot that is itself private/confined does not escape** (a
+slot-to-slot containment relation, iterated to a fixpoint). That is the
+remaining p2 lever; do not retry the dataflow-fixpoint alone.
