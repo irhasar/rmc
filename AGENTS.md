@@ -6671,3 +6671,27 @@ the remaining gaps are all vs LLVM and are the documented structural ones:
 Every cheap pass-level lever tried so far is measured and recorded above;
 closing these needs regalloc quality (`vendor/rakit-codegen`) or a cross-CGU
 inliner.
+### Regalloc avenue for p2: measured, closed (evidence, not opinion)
+`regalloc2 0.15.3` is vendored (`vendor/regalloc2-0.15.3`, path dep in
+`vendor/rakit-codegen/Cargo.toml:185`) and `RAKIT_REGALLOC_DEBUG=1` reports
+`[ra] name=.. clif_insts=.. vcode_insts=.. spillslots=.. edits=..`.
+Baseline on p2_mem: **16 spilling functions, 813 total edits**, worst
+`index=37` (1095 CLIF -> 149 vcode, 11 slots, **184 edits**).
+
+Three measurements settle whether the spill count is the p2 bottleneck:
+1. Which pass inflates pressure? Summing `edits` per knob variant:
+   default **813**, `RAKIT_NO_UNROLL_CLONE` 813, `RAKIT_NO_LANES` 813,
+   `RAKIT_NO_UNROLL` 813, **`RAKIT_NO_MERGE` 532 (-35%)**. So `merge_blocks`
+   (the loop-aware version) is what lengthens live ranges.
+2. Does that matter? Interleaved A/B, min of 9 x3, same compiler:
+   p2 merge **37.2 / 37.3 / 36.9 ms**, no-merge **36.5 / 36.6 / 36.7 ms** -
+   i.e. **35% fewer edits buys 1.4%**, inside the noise band of this box.
+3. And merge is load-bearing elsewhere: it is worth -7.8% (p3), -11.1% (p5),
+   -7.9% (p6). So it must stay.
+Conclusion: **spill/move counts do not predict p2's runtime.** Two earlier knob
+experiments (`spill_weight_from_constraint` hot factor 4->8; `MAX_ATTEMPTS`
+10->32/64) were also neutral-to-worse under careful A/B. Do not spend another
+session tuning Ion's weights. p2's remaining 2.2x is: (a) `SipHash::write` is
+non-generic and frozen in the prebuilt libstd (~2/3 of the hash half, needs a
+cross-CGU inliner or LTO), and (b) `partition_lomuto_branchless_cyclic` scalar
+codegen. Neither is reachable from regalloc knobs.
