@@ -179,7 +179,10 @@ pub(crate) fn compile_fn(
 
     // Inline small callees that live in the same codegen unit before optimizing. Rakit only
     // provides the mechanics; the heuristic lives in `crate::inliner`.
-    if !bodies.is_empty() && std::env::var_os("RAKIT_NO_CODEGEN_INLINE").is_none() {
+    if !bodies.is_empty()
+        && std::env::var_os("RAKIT_NO_CODEGEN_INLINE").is_none()
+        && crate::tunables::optimize_for_runtime()
+    {
         let inliner =
             crate::inliner::CguInliner::new(bodies, codegened_func.func_id.as_u32(), &context.func);
         if let Err(err) = crate::passtime::time(crate::passtime::INLINE, || context.inline(inliner))
@@ -217,15 +220,25 @@ pub(crate) fn compile_fn(
     };
 
     let mut pipeline = rakit_opt::PassManager::new();
-    pipeline
-        .push(Box::new(rakit_opt::MemcpyInlinePass))
-        .push(Box::new(rakit_opt::RecLoopPass))
-        .push(Box::new(rakit_opt::StoreForwardPass))
-        .push(Box::new(rakit_opt::DivTestPass))
-        .push(Box::new(rakit_opt::IfConvertPass))
-        .push(Box::new(rakit_opt::UnrollPass))
-        .push(Box::new(rakit_opt::RotatePass))
-        .push(Box::new(rakit_opt::SincosPass));
+    // `-C opt-level=0` skips the whole optimisation pipeline for the fastest
+    // possible build (runtime performance is sacrificed); higher opt-levels
+    // run every pass.
+    if crate::tunables::optimize_for_runtime() {
+        pipeline
+            .push(Box::new(rakit_opt::DeadLoopPass))
+            .push(Box::new(rakit_opt::MemcpyInlinePass))
+            .push(Box::new(rakit_opt::RecLoopPass))
+            .push(Box::new(rakit_opt::StoreForwardPass))
+            .push(Box::new(rakit_opt::BlockMemForwardPass))
+            .push(Box::new(rakit_opt::DivTestPass))
+            .push(Box::new(rakit_opt::IfConvertPass))
+            .push(Box::new(rakit_opt::UnrollPass))
+            .push(Box::new(rakit_opt::RotatePass))
+            .push(Box::new(rakit_opt::SincosPass))
+            // Last: the other passes want the loop shape rustc emitted, and this one
+            // only needs the memory round-trips gone.
+            .push(Box::new(rakit_opt::BoundsCheckPass));
+    }
     let mut analyses = rakit_opt::Analyses::new();
     let mut pctx =
         rakit_opt::PassCtx { ctx: &mut *context, module: &mut *module, analyses: &mut analyses };

@@ -116,7 +116,47 @@ fn for_each_provenance_slot(
             if visited > PROV_MAX_NODES {
                 return false;
             }
-            let ir::ValueDef::Result(inst, 0) = func.dfg.value_def(v) else { continue };
+            let inst = match func.dfg.value_def(v) {
+                // A parameter carries the slot its incoming arguments name. When
+                // it names none, the set would be incomplete: report failure so
+                // the caller gives up on the whole function.
+                ir::ValueDef::Param(block, index) => {
+                    match param_addr(func, block, index, 8) {
+                        Some((slot, _)) => f(slot),
+                        None => {
+                            // The parameter names no single slot, so fall back
+                            // to every value it may carry: the caller then sees
+                            // each slot it could point into.
+                            let param = func.dfg.block_params(block).get(index).copied();
+                            for b in func.layout.blocks() {
+                                for inst in func.layout.block_insts(b) {
+                                    for dest in func.dfg.insts[inst].branch_destination(
+                                        &func.dfg.jump_tables,
+                                        &func.dfg.exception_tables,
+                                    ) {
+                                        if dest.block(&func.dfg.value_lists) != block {
+                                            continue;
+                                        }
+                                        let arg = dest
+                                            .args(&func.dfg.value_lists)
+                                            .nth(index)
+                                            .and_then(|a| a.as_value());
+                                        if let Some(arg) = arg {
+                                            let arg = func.dfg.resolve_aliases(arg);
+                                            if Some(arg) != param {
+                                                work.push(arg);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                ir::ValueDef::Result(inst, 0) => inst,
+                _ => continue,
+            };
             let data = &func.dfg.insts[inst];
             match data {
                 ir::InstructionData::StackAddr { stack_slot, .. } => f(*stack_slot),
@@ -248,6 +288,7 @@ fn run_body(
     endianness: ir::Endianness,
     analyses: &mut crate::analyses::Analyses,
 ) {
+    reset_param_addr();
     ADDR_CACHE.with(|c| c.borrow_mut().bound.clear());
 
     let dbg = crate::tunables::store_forward_time() || crate::tunables::store_forward_debug();
@@ -390,12 +431,86 @@ fn access_size(func: &ir::Function, inst: Inst) -> Option<u32> {
 /// store matches the load that reads it back: the aggregate shape stays
 /// unforwarded. Exact constants only — a bound cannot say two accesses hit the
 /// same bytes.
+thread_local! {
+    /// Memoised [`param_addr`] answers, cleared once per function.
+    static PARAM_ADDR: std::cell::RefCell<FxHashMap<Value, Option<(StackSlot, i64)>>> =
+        std::cell::RefCell::default();
+}
+
+/// Clear the per-function parameter cache.
+fn reset_param_addr() {
+    PARAM_ADDR.with(|c| c.borrow_mut().clear());
+}
+
+/// The slot and offset a block parameter names.
+///
+/// A parameter is how the frontend threads a live address through control flow,
+/// so without this every slot whose address reaches a phi looks like it escaped
+/// and none of its stores can be forwarded. The answer is the unique slot and
+/// offset every incoming argument resolves to, ignoring the parameter itself
+/// (the loop back edge): `block(v)` fed by `stack_addr ss8` on entry and by `v`
+/// on the back edge is `ss8` on every path.
+fn param_addr(
+    func: &ir::Function,
+    block: Block,
+    index: usize,
+    depth: u32,
+) -> Option<(StackSlot, i64)> {
+    if depth == 0 {
+        return None;
+    }
+    let param = *func.dfg.block_params(block).get(index)?;
+    if let Some(hit) = PARAM_ADDR.with(|c| c.borrow().get(&param).cloned()) {
+        return hit;
+    }
+    // A cycle through another parameter must answer `None` rather than recurse.
+    PARAM_ADDR.with(|c| c.borrow_mut().insert(param, None));
+    let dfg = &func.dfg;
+    let mut found: Option<(StackSlot, i64)> = None;
+    let mut ok = true;
+    for b in func.layout.blocks() {
+        for inst in func.layout.block_insts(b) {
+            for dest in dfg.insts[inst].branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+            {
+                if dest.block(&dfg.value_lists) != block {
+                    continue;
+                }
+                let Some(arg) =
+                    dest.args(&dfg.value_lists).nth(index).and_then(|a| a.as_value())
+                else {
+                    ok = false;
+                    continue;
+                };
+                let arg = dfg.resolve_aliases(arg);
+                if arg == param {
+                    continue;
+                }
+                match const_addr(func, arg, depth - 1) {
+                    Some(pair) => {
+                        if found.is_some_and(|prev| prev != pair) {
+                            ok = false;
+                        }
+                        found = Some(pair);
+                    }
+                    None => ok = false,
+                }
+            }
+        }
+    }
+    let result = if ok { found } else { None };
+    PARAM_ADDR.with(|c| c.borrow_mut().insert(param, result));
+    result
+}
+
 fn const_addr(func: &ir::Function, v: Value, depth: u32) -> Option<(StackSlot, i64)> {
     if depth == 0 {
         return None;
     }
     let dfg = &func.dfg;
     let v = dfg.resolve_aliases(v);
+    if let ir::ValueDef::Param(block, index) = dfg.value_def(v) {
+        return param_addr(func, block, index, depth);
+    }
     let ir::ValueDef::Result(inst, 0) = dfg.value_def(v) else { return None };
     match dfg.insts[inst] {
         ir::InstructionData::StackAddr { stack_slot, offset, .. } => {
@@ -516,9 +631,16 @@ fn analyze(func: &ir::Function) -> Option<Bases> {
             // store it depends on is wrongly deleted.
             for dest in dfg.insts[inst].branch_destination(&dfg.jump_tables, &dfg.exception_tables)
             {
-                for arg in dest.args(&dfg.value_lists) {
+                let target = dest.block(&dfg.value_lists);
+                for (index, arg) in dest.args(&dfg.value_lists).enumerate() {
                     if let Some(v) = arg.as_value() {
                         let v = dfg.resolve_aliases(v);
+                        // A parameter that names exactly one slot is tracked
+                        // like the address itself; anything else has escaped.
+                        if let Some((slot, _)) = param_addr(func, target, index, 8) {
+                            slots.insert(slot);
+                            continue;
+                        }
                         // Provenance, not just a direct `stack_addr`: a derived
                         // pointer reaching a phi is invisible to `mem_key` from
                         // then on, so the slot must not be treated as private.
@@ -693,6 +815,13 @@ fn record_store(
     // store itself is worth recording: a store the pass does not track (not in
     // `loaded`, or an atomic store) still writes the bytes, so a stale fact must
     // not survive it.
+    let store_base_is_heap = match base {
+        Base::Ptr(p) => {
+            let mut found = false;
+            for_each_provenance_slot(func, p, |_| found = true) && !found
+        }
+        Base::Slot(_) => false,
+    };
     let (start, end) = (off, off + i64::from(ty.bytes()));
     avail.retain(|&(b, o), &mut (_, prev_ty)| {
         if b == base {
@@ -711,6 +840,12 @@ fn record_store(
                 };
                 inside(base, off, ty) && inside(b, o, prev_ty)
             }
+            // A store through a pointer with no stack-slot provenance is a heap
+            // store. It cannot reach a *private* stack slot (whose address never
+            // escapes), so a private slot fact survives it. A slot whose address
+            // escaped (e.g. passed to a call that may have published or returned
+            // it) can be aliased by such a pointer, so its fact must be dropped.
+            (None, Some(slot)) if store_base_is_heap && private.contains(slot) => true,
             _ => false,
         }
     });

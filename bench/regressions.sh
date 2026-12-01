@@ -65,7 +65,10 @@ overlap 12968996556249723189
 inplace 12776226417588255163
 tail 6121779849389533154
 u8 2907005038580616411'
+check t_vectorize_bitcast $'n=1000 bits=17593462620485711488 s=1254147283\nn=999 bits=7858787198922597343 s=1254115708\nn=5 bits=234634886397186599 s=1091056214\nn=2 bits=1903073616615487739 s=1056964608\nn=1 bits=4953163356653287321 s=0\nn=0 bits=1469598103934665603 s=0'
 check t_vectorize_unit 'unit 12776226417588255163'
+check t_unroll_clone 'clone 29814127.79270214'
+check t_ifconv_one_sided 'one-sided 4603613059335009628 707.1066044098301'
 check t_vectorize_guard 'guard 17715399688492003866 tail4=true'
 check t_vectorize_dyn $'dyn 12776226417588255163 n=1000
 zero 12342691297999224719 unchanged=true
@@ -91,9 +94,21 @@ check t_vectorize_shift_var $'n=1000 s=0 4443170450025176819 4443170450025176819
 check t_vectorize_inplace $'n=1000 2067684494068040691 4955472742519183899 2257382229062978179 7219609798812422243 mix=1216567661396735\nn=999 4938945738208900473 14598870757050654369 6360620038797656489 3574130843177975441 mix=16855457192477885161\nn=17 3956057608133206998 12127250348921852964 14400859015502114329 18144213985805612505 mix=13086125181362180361\nn=15 4854181577974998993 2643014722888691377 4245625956762491497 4326354876010677041 mix=16259185720986712641\nn=1 4953162257141659110 15597959157331910276 4953163356653287321 341477803479070617 mix=4953163356653287321\nn=0 1469598103934665603 1469598103934665603 1469598103934665603 1469598103934665603 mix=1469598103934665603'
 check t_vectorize_slice $'n=1000 2067684494068040691 2257382229062978179 2067684494068040691\nn=999 4938945738208900473 6360620038797656489 4938945738208900473\nn=17 3956057608133206998 14400859015502114329 3956057608133206998\nn=15 4854181577974998993 4245625956762491497 4854181577974998993\nn=1 4953162257141659110 4953163356653287321 4953162257141659110\nn=0 1469598103934665603 1469598103934665603 1469598103934665603'
 check t_vectorize_guards $'n=1000 sum=499500 ctr=1000 mul2=14734897173167142259 mul8=5635034875195320451 sum2=499500 ctr2=1000\nn=4 sum=6 ctr=4 mul2=4806693891325407483 mul8=17023279625793469443 sum2=6 ctr2=4\nn=3 sum=3 ctr=3 mul2=12198867445692768159 mul8=12189314888668763241 sum2=3 ctr2=3\nn=1 sum=0 ctr=1 mul2=4953163356653287321 mul8=4953163356653287321 sum2=0 ctr2=1\nn=0 sum=0 ctr=0 mul2=1469598103934665603 mul8=1469598103934665603 sum2=0 ctr2=0'
+# `iter().fold()`/`sum()` lower to a bottom-tested loop; the rotated-reduction
+# matcher vectorizes it. Non-zero init (`xor_u32_init`) pins that the final fold
+# into the accumulator uses the reduction op (xor), not `+`.
+check t_vectorize_fold $'n=1000 xor=1899667328 xorinit=1986089621 or=4294967295 sum=1107044012 qxor=6686210475286864 qsum=13977821321872453436\nn=999 xor=2239104910 xorinit=2184039067 or=4294967295 sum=1303350942 qxor=12094449611604432676 qsum=1885695058595264712\nn=7 xor=1011663598 xorinit=991367163 or=4294967295 sum=548042286 qxor=2968555674489601604 qsum=4519652186124702232\nn=5 xor=2652207293 xorinit=2572072360 or=4278190079 sum=1812773059 qxor=9313461921640857259 qsum=8301130021147494185\nn=3 xor=1013904234 xorinit=993345151 or=3196058619 sum=1083245724 qxor=16785510058775691160 qsum=645664601365397862\nn=1 xor=2654435769 xorinit=2574038188 or=2654435769 sum=2654435769 qxor=3735928559 qsum=3735928559\nn=0 xor=0 xorinit=123456789 or=0 sum=0 qxor=0 qsum=0'
+# The LCG lane transform picks the widest even factor that divides the trip
+# count (2/4/6), and only even factors keep `i | 1` linear per lane. Bounds that
+# are not divisible by 6, and tiny bounds that never enter the wide path, must
+# agree with LLVM and with the pass disabled.
+check t_lanes '4130799845355867666'
+check t_dead_loop 'h=9176300708003293423 s=2000'
 check t_volatile $'n=1000 loop=17230722056597992339\nn=17 loop=18156365728903607819\nn=1 loop=4953257914653313467\nn=0 loop=1469598103934665603\nv256 18004264572236793056\nv12 3735928559 305419896 3405691582\nv40 16438386427504056938\nv512 74bf1cf9249bb103\nvstk 1230'
 check t_copy_overlap $'N=16 shift=1 11664426682378596937\nback N=16 shift=1 12713388859568982132\nN=32 shift=1 774115827419797049\nback N=32 shift=1 5146083939088780532\nN=32 shift=7 16864641215232849398\nback N=32 shift=7 6744451032907730017\nN=48 shift=3 11240810308952937694\nback N=48 shift=3 9582033626409429593\nN=64 shift=1 4928807640131852377\nback N=64 shift=1 13460265805155334836\nN=64 shift=16 3546406609664978499\nback N=64 shift=16 14022381290388415283\nnonoverlap 1882637779704813251'
 check t_simd_mask $'i8x8 eq [-1, 0, -1, 0, -1, 0, -1, 0]\ni64x8 lt [0, 0, 0, -1, 0, -1, 0, 0]\ni32x8 lt [0, 0, 0, -1, 0, -1, 0, 0]\nu8x2 eq [255, 0]'
+# 128-bit elementwise SIMD must be one packed instruction, not per-lane scalar.
+check t_simd_ops '18405625565135892693'
 check t_volatile_dead 'written'
 check t_sf_huge_index '0 0 1'
 check t_ptr_store_alias '7 0'
@@ -106,6 +121,33 @@ n=1 h=389363493002315213
 n=2 h=8943709728885627070
 n=3 h=290819445394666187
 n=4 h=11115180720318630965'
+
+# The dead-loop fixture must keep reaching the pass: its output is the same
+# either way, so a pass that silently stopped matching would only show up as a
+# binary that no longer changes.
+if [ -x "$TMP/t_dead_loop_M" ]; then
+    if env RAKIT_NO_DEAD_LOOP=1 env -u RAKIT_HOST_LLVM "$ROOT/rakit/dist/bin/rustc-rakit" \
+        --target "$TARGET" -C opt-level=3 "$BENCH/tests/t_dead_loop.rs" \
+        -o "$TMP/t_dead_loop_off" --edition 2021 >"$TMP/t_dead_loop_off.log" 2>&1
+    then
+        if ! "$TMP/t_dead_loop_off" >"$TMP/t_dead_loop_off.out" 2>&1; then
+            echo "[regression] t_dead_loop: run with the pass off failed" >&2
+            fail=1
+        elif ! diff -q "$TMP/t_dead_loop_M.out" "$TMP/t_dead_loop_off.out" >/dev/null; then
+            echo "[regression] t_dead_loop: removing the loop changes the result" >&2
+            diff -u "$TMP/t_dead_loop_M.out" "$TMP/t_dead_loop_off.out" >&2
+            fail=1
+        fi
+        if cmp -s "$TMP/t_dead_loop_M" "$TMP/t_dead_loop_off"; then
+            echo "[regression] t_dead_loop: the pass changes nothing, fixture is insensitive" >&2
+            fail=1
+        fi
+    else
+        echo "[regression] t_dead_loop: compile with the pass off failed" >&2
+        sed 's/^/    /' "$TMP/t_dead_loop_off.log" | tail -5 >&2
+        fail=1
+    fi
+fi
 
 # Forwarding must be invisible, and the fixture must still reach the pass in the
 # functions it was written for. A whole-binary comparison cannot say that: the
@@ -688,7 +730,7 @@ else
 fi
 
 # `-Ctarget-feature=+avx2`/`+fma` must reach the ISA builder together with the
-# implied `+avx`: Cranelift gates every VEX encoding on `has_avx`, so a flag the
+# implied `+avx`: RAKIT gates every VEX encoding on `has_avx`, so a flag the
 # builder merely accepts still leaves the SSE2 lowering in place. The baseline
 # build must stay legacy-encoded, so this cannot be satisfied by always using VEX.
 if command -v objdump >/dev/null 2>&1; then
@@ -729,7 +771,7 @@ fi
 # i32x4.imul) in the binary proves *that* loop was vectorized (a tail loop
 # elsewhere cannot satisfy the check). t_vectorize_guard (n=3) proves the SIMD
 # guard/body is generated even though it runs zero vector iterations.
-for fx in t_vectorize_unit t_vectorize_guard t_vectorize_dyn t_vectorize_multi; do
+for fx in t_vectorize_unit t_vectorize_guard t_vectorize_dyn t_vectorize_multi t_vectorize_bitcast; do
     if command -v objdump >/dev/null 2>&1; then
         if ! objdump -d "$TMP/${fx}_M" --no-show-raw-insn 2>/dev/null | grep -q pmuludq; then
             echo "[regression] $fx: no packed multiply (loop not vectorized / guard not generated)" >&2
@@ -739,6 +781,82 @@ for fx in t_vectorize_unit t_vectorize_guard t_vectorize_dyn t_vectorize_multi; 
         echo "[regression] $fx: objdump unavailable, skipping SIMD assertion" >&2
     fi
 done
+
+# The rotated (bottom-tested) reduction path has no `imul`, so use the packed
+# adds: `sum_u32` lowers to `paddd` and `sum_u64` to `paddq`, and neither appears
+# in the binary when the vectorizer is disabled (checked against
+# RAKIT_NO_VECTORIZE). That pins *this* fixture's iterator reductions.
+# Disassemble only the functions whose symbol label matches $2 (a regex), so a
+# mnemonic in another crate cannot satisfy an assertion meant for this fixture.
+# `objdump --disassemble=<sym>` is not reliable here, so scope by symbol label.
+sym_dis() {
+    objdump -d --no-show-raw-insn "$1" 2>/dev/null |
+        awk -v pat="$2" '/^[0-9a-f]+ <.*>:$/ { inpat = ($0 ~ pat); next } inpat { print }'
+}
+
+if command -v objdump >/dev/null 2>&1; then
+    if ! sym_dis "$TMP/t_vectorize_fold_M" t_vectorize_fold | grep -q paddd; then
+        echo "[regression] t_vectorize_fold: no paddd in this crate's fold (u32 fold reduction not vectorized)" >&2
+        fail=1
+    fi
+    if ! sym_dis "$TMP/t_vectorize_fold_M" t_vectorize_fold | grep -q paddq; then
+        echo "[regression] t_vectorize_fold: no paddq in this crate's fold (u64 fold reduction not vectorized)" >&2
+        fail=1
+    fi
+fi
+
+# 128-bit elementwise SIMD intrinsics must emit packed instructions, not a
+# per-lane scalar loop. A scalarized lowering has none of these mnemonics.
+if command -v objdump >/dev/null 2>&1; then
+    for op in paddw pmullw pand addps mulpd; do
+        if ! objdump -d "$TMP/t_simd_ops_M" --no-show-raw-insn 2>/dev/null | grep -q "\b$op\b"; then
+            echo "[regression] t_simd_ops: no $op (128-bit SIMD op scalarized)" >&2
+            fail=1
+        fi
+    done
+fi
+
+# If-conversion of a bare `if` (no `else`) has no stable byte-level marker: the
+# rewrite is a branch-to-select swap and the output is identical either way. So
+# assert that it fires (the kill switch must change the binary) and rely on the
+# output check above plus the compiler suite for correctness.
+if ! env -u RAKIT_HOST_LLVM RAKIT_NO_IFCONV=1 "$ROOT/rakit/dist/bin/rustc-rakit" \
+    --target "$TARGET" -C opt-level=3 "$BENCH/tests/t_ifconv_one_sided.rs" \
+    -o "$TMP/t_ifconv_one_sided_noifconv" --edition 2021 >"$TMP/t_ifconv_one_sided_noifconv.compile" 2>&1; then
+    echo "[regression] t_ifconv_one_sided NO_IFCONV=1: compile failed" >&2
+    fail=1
+elif cmp -s "$TMP/t_ifconv_one_sided_M" "$TMP/t_ifconv_one_sided_noifconv"; then
+    echo "[regression] t_ifconv_one_sided: RAKIT_NO_IFCONV changed nothing (pass did not fire)" >&2
+    fail=1
+fi
+
+# A pure-compute loop must be cloned: the wide path holds one `sqrtsd` per copy
+# plus the single-step fallback, so fewer than four means the clone path stopped
+# firing (it needs the block merge plus `RAKIT_CLONE_FACTOR`). The kill switch
+# must bring the count back down, which also proves the count tracks the pass and
+# not the libc fallback.
+if command -v objdump >/dev/null 2>&1; then
+    wide=$(sym_dis "$TMP/t_unroll_clone_M" t_unroll_clone | grep -c sqrtsd)
+    if ! env -u RAKIT_HOST_LLVM RAKIT_NO_UNROLL_CLONE=1 "$ROOT/rakit/dist/bin/rustc-rakit" \
+        --target "$TARGET" -C opt-level=3 "$BENCH/tests/t_unroll_clone.rs" \
+        -o "$TMP/t_unroll_clone_noclone" --edition 2021 >"$TMP/t_unroll_clone_noclone.compile" 2>&1; then
+        echo "[regression] t_unroll_clone NO_UNROLL_CLONE=1: compile failed" >&2
+        fail=1
+        narrow=99
+    else
+        narrow=$(sym_dis "$TMP/t_unroll_clone_noclone" t_unroll_clone | grep -c sqrtsd)
+    fi
+    if [ "${wide:-0}" -lt 4 ]; then
+        echo "[regression] t_unroll_clone: loop not cloned ($wide sqrtsd, want >= 4)" >&2
+        fail=1
+    fi
+    if [ "${narrow:-0}" -ge "${wide:-0}" ]; then
+        echo "[regression] t_unroll_clone: RAKIT_NO_UNROLL_CLONE did not reduce the copies ($narrow vs $wide)" >&2
+        fail=1
+    fi
+else
+    echo "[regression] t_unroll_clone: objdump unavailable, skipping clone assertion" >&2
+fi
 
 # Two eligible loops in one function must BOTH vectorize (2 pmuludq each -> >=4);
 # an early exit after the first match would leave the second scalar (2).
@@ -1067,7 +1185,7 @@ fi
 
 fi
 
-# The vectorized IR must pass the Cranelift verifier (shift counts are scalar),
+# The vectorized IR must pass the RAKIT verifier (shift counts are scalar),
 # for constant *and* runtime shift amounts.
 for f in t_vectorize_shift t_vectorize_shift_var; do
     if ! env -u RAKIT_HOST_LLVM RAKIT_VEC_VERIFY=1 "$ROOT/rakit/dist/bin/rustc-rakit" --target "$TARGET" -C opt-level=3 "$BENCH/tests/$f.rs" -o "$TMP/${f}_verify" --edition 2021 >"$TMP/${f}_verify.compile" 2>&1; then

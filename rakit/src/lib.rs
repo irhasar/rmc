@@ -312,6 +312,13 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     }
 
     use rustc_session::config::OptLevel;
+    // `-C opt-level` is the single optimization-intensity knob (matching
+    // rustc/LLVM and cg_clif): `0` skips the backend optimiser (egraph, LICM,
+    // ...) AND, via `set_optimize_for_runtime`, the Rakit pass layer and
+    // inliner -- the standard "fastest build / debug" mode. `1/2/3/s/z` run
+    // the full pipeline.
+    let optimize = !matches!(sess.opts.optimize, OptLevel::No);
+    crate::tunables::set_optimize_for_runtime(optimize);
     match sess.opts.optimize {
         OptLevel::No => {
             flags_builder.set("opt_level", "none").unwrap();
@@ -328,6 +335,11 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
             let level = crate::tunables::opt_level().unwrap_or("speed_and_size");
             flags_builder.set("opt_level", level).unwrap();
         }
+    }
+    // The single-pass allocator builds ~0.7% faster but is markedly slower at
+    // runtime, so it stays an explicit, opt-in choice independent of opt-level.
+    if std::env::var_os("RAKIT_FASTALLOC").is_some() {
+        flags_builder.set("regalloc_algorithm", "single_pass").unwrap();
     }
 
     if let target_lexicon::OperatingSystem::Windows = target_tuple.operating_system {
@@ -392,9 +404,9 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     let cg_features = &sess.opts.cg.target_feature;
     let debug = std::env::var_os("RAKIT_ISA_DEBUG").is_some();
 
-    // rustc spells the x86 features `avx2` / `sse4.1`, Cranelift's settings are
+    // rustc spells the x86 features `avx2` / `sse4.1`, RAKIT's settings are
     // `has_avx2` / `has_sse41`, and one setting is spelled with an underscore.
-    fn clif_setting(name: &str) -> String {
+    fn rakit_setting(name: &str) -> String {
         match name {
             "avxvnni" => "has_avx_vnni".to_string(),
             other => format!("has_{}", other.replace('.', "")),
@@ -402,7 +414,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     }
 
     // `internal_target_features` adds the `-Ctarget-feature` flags to the
-    // target's own list; the raw strings are applied too so Cranelift-specific
+    // target's own list; the raw strings are applied too so RAKIT-specific
     // names still work.
     let enabled: Vec<&str> = sess
         .internal_target_features
@@ -419,14 +431,14 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     for &name in &enabled {
         let mut res = isa_builder.enable(name);
         if res.is_err() {
-            res = isa_builder.enable(&clif_setting(name));
+            res = isa_builder.enable(&rakit_setting(name));
         }
         if debug {
             eprintln!("rakit: target feature +{} -> {:?}", name, res);
         }
     }
 
-    // Cranelift gates every VEX/EVEX encoding on `has_avx`, while rustc applies
+    // RAKIT gates every VEX/EVEX encoding on `has_avx`, while rustc applies
     // `-Ctarget-feature` without resolving the implied features: `+avx2` alone
     // leaves `has_avx` unset and the backend silently keeps the SSE2 lowering.
     if matches!(target_tuple.architecture, target_lexicon::Architecture::X86_64) {
@@ -449,10 +461,10 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
 
     for feat in sess.target.features.split(',').chain(cg_features.split(',')) {
         let Some(name) = feat.strip_prefix('-') else { continue };
-        let res = isa_builder.set(&clif_setting(name), "false");
+        let res = isa_builder.set(&rakit_setting(name), "false");
         if name == "c" {
             // rustc's `-c` turns off both halves of the RISC-V compressed
-            // preset, which Cranelift exposes as two settings; `set` rejects the
+            // preset, which RAKIT exposes as two settings; `set` rejects the
             // preset name itself, so neither would otherwise be cleared.
             let _ = isa_builder.set("has_zca", "false");
             let _ = isa_builder.set("has_zcd", "false");

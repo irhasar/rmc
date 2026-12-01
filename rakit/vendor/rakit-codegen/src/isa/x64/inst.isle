@@ -411,6 +411,15 @@
 (rule (reg_mem_to_reg_mem_imm (RegMem.Mem addr))
       (RegMemImm.Mem addr))
 
+;; A 64-bit constant that does not fit in an `i32` immediate. `const64_poolable`
+;; is a pure predicate (fails for constants that fit, so the ordinary `lea
+;; disp32` / `imm32` paths keep priority); `const64_pool_amode` puts the value
+;; in the function's constant pool and yields a rip-relative address for it.
+(decl pure partial const64_poolable (u64) u64)
+(extern constructor const64_poolable const64_poolable)
+(decl const64_pool_amode (u64) SyntheticAmode)
+(extern constructor const64_pool_amode const64_pool_amode)
+
 ;; Put the given rakit value into a `RegMem` operand.
 ;;
 ;; Asserts that the value fits into a single register, and doesn't require

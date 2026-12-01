@@ -1,6 +1,7 @@
 //! Codegen SIMD intrinsics.
 
 use rakit_codegen::ir::immediates::Offset32;
+use rakit_codegen::ir::{InstructionData, Opcode, ValueDef};
 use rustc_abi::Endian;
 use rustc_middle::ty::SimdAlign;
 use rustc_target::spec::Arch;
@@ -138,6 +139,123 @@ fn report_simd_type_validation_error(
     fx.tcx.dcx().span_err(span, format!("invalid monomorphization of `{}` intrinsic: expected SIMD input type, found non-SIMD `{}`", intrinsic, ty));
     // Prevent verifier error
     fx.bcx.ins().trap(TrapCode::user(1 /* unreachable */).unwrap());
+}
+
+/// Whether `v` is a vector whose every lane holds the same value, so a packed
+/// shift (one count for all lanes) is valid. A broadcast is either a `splat`
+/// instruction or a constant vector with equal lanes.
+fn simd_shift_amount_is_uniform(fx: &FunctionCx<'_, '_, '_>, v: Value, lane_bytes: u64) -> bool {
+    let dfg = &fx.bcx.func.dfg;
+    let ValueDef::Result(inst, 0) = dfg.value_def(v) else {
+        return false;
+    };
+    match &dfg.insts[inst] {
+        InstructionData::Unary {
+            opcode: Opcode::Splat,
+            ..
+        } => true,
+        InstructionData::UnaryConst {
+            constant_handle, ..
+        } => {
+            let bytes = dfg.constants.get(*constant_handle).as_slice();
+            let lb = lane_bytes as usize;
+            if lb == 0 || bytes.len() < lb || !bytes.len().is_multiple_of(lb) {
+                return false;
+            }
+            let first = &bytes[..lb];
+            bytes.chunks(lb).all(|c| c == first)
+        }
+        _ => false,
+    }
+}
+
+/// Lower a 128-bit elementwise SIMD op to a single packed instruction when the
+/// lane type has a native vector mapping. Returns `false` (caller keeps the
+/// per-lane scalar path) for f16/f128, i8/i64 multiply, integer div/rem, and
+/// non-uniform shifts. This is the 128-bit counterpart of the 256-bit half path.
+fn simd_try_vector_binop<'tcx>(
+    fx: &mut FunctionCx<'_, '_, 'tcx>,
+    intrinsic: Symbol,
+    x: CValue<'tcx>,
+    y: CValue<'tcx>,
+    ret: CPlace<'tcx>,
+) -> bool {
+    if !simd_vectors_supported(fx) || x.layout().size.bytes() != 16 {
+        return false;
+    }
+    let (lane_count, lane_ty) = x.layout().ty.simd_size_and_type(fx.tcx);
+    let Ok(lane_count) = u32::try_from(lane_count) else {
+        return false;
+    };
+    let is_float = matches!(lane_ty.kind(), ty::Float(FloatTy::F32) | ty::Float(FloatTy::F64));
+    if !is_float && !lane_ty.is_integral() {
+        return false;
+    }
+    let lane_bytes = fx.layout_of(lane_ty).size.bytes();
+    let Some(vec_ty) = fx.rakit_type(lane_ty).and_then(|t| t.by(lane_count)) else {
+        return false;
+    };
+    if !vec_ty.is_vector() || vec_ty.bytes() != 16 {
+        return false;
+    }
+
+    let xv = x.load_scalar(fx);
+    let yv = y.load_scalar(fx);
+    let signed = matches!(lane_ty.kind(), ty::Int(_));
+    let res = match intrinsic {
+        sym::simd_and => fx.bcx.ins().band(xv, yv),
+        sym::simd_or => fx.bcx.ins().bor(xv, yv),
+        sym::simd_xor => fx.bcx.ins().bxor(xv, yv),
+        sym::simd_add => {
+            if is_float {
+                fx.bcx.ins().fadd(xv, yv)
+            } else {
+                fx.bcx.ins().iadd(xv, yv)
+            }
+        }
+        sym::simd_sub => {
+            if is_float {
+                fx.bcx.ins().fsub(xv, yv)
+            } else {
+                fx.bcx.ins().isub(xv, yv)
+            }
+        }
+        sym::simd_mul => {
+            if is_float {
+                fx.bcx.ins().fmul(xv, yv)
+            } else if lane_bytes == 2 || lane_bytes == 4 {
+                // pmullw / pmulld; SSE2 has no packed i8 or i64 multiply.
+                fx.bcx.ins().imul(xv, yv)
+            } else {
+                return false;
+            }
+        }
+        sym::simd_div => {
+            if is_float {
+                fx.bcx.ins().fdiv(xv, yv)
+            } else {
+                return false; // no packed integer divide
+            }
+        }
+        sym::simd_shl | sym::simd_shr => {
+            // Packed shifts use one count for all lanes; only a splat is valid,
+            // and SSE has no byte-granularity shift.
+            if is_float || lane_bytes == 1 || !simd_shift_amount_is_uniform(fx, yv, lane_bytes) {
+                return false;
+            }
+            // The shift instructions take a scalar count, so broadcast a uniform
+            // vector amount down to its lane 0 rather than passing the vector.
+            let amount = fx.bcx.ins().extractlane(yv, 0);
+            match intrinsic {
+                sym::simd_shl => fx.bcx.ins().ishl(xv, amount),
+                _ if signed => fx.bcx.ins().sshr(xv, amount),
+                _ => fx.bcx.ins().ushr(xv, amount),
+            }
+        }
+        _ => return false,
+    };
+    ret.write_cvalue(fx, CValue::by_val(res, ret.layout()));
+    true
 }
 
 pub(super) fn codegen_simd_intrinsic_call<'tcx>(
@@ -619,6 +737,8 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                 let rlo = bin(fx, xlo, ylo);
                 let rhi = bin(fx, xhi, yhi);
                 simd_write_halves(fx, ret, rlo, rhi);
+            } else if simd_try_vector_binop(fx, intrinsic, x, y, ret) {
+                // emitted a single packed instruction into `ret`
             } else {
                 // FIXME use vector instructions when possible
                 simd_pair_for_each_lane(

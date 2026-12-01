@@ -15,6 +15,23 @@ fn flag(name: &str) -> bool {
     std::env::var_os(name).is_some()
 }
 
+/// Whether the runtime-optimising pass pipeline and inliner should run. Set
+/// once by the codegen backend from `-C opt-level` (`opt-level=0` -> `false`,
+/// matching the standard "fastest build / debug" mode of rustc, LLVM and
+/// cg_clif). Defaults to `true` if the backend never sets it.
+static OPTIMIZE_FOR_RUNTIME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Record the decision derived from `-C opt-level`. Called once during ISA
+/// setup, before any function is compiled.
+pub fn set_optimize_for_runtime(optimize: bool) {
+    let _ = OPTIMIZE_FOR_RUNTIME.set(optimize);
+}
+
+/// Whether the runtime-optimising pass pipeline and inliner should run.
+pub fn optimize_for_runtime() -> bool {
+    *OPTIMIZE_FOR_RUNTIME.get().unwrap_or(&true)
+}
+
 /// Whether the store-forwarding pass runs at all (`RAKIT_NO_STORE_FWD` off).
 pub fn store_forward_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
@@ -172,10 +189,80 @@ pub fn atom_enabled() -> bool {
     *V.get_or_init(|| !flag("RAKIT_NO_ATOM"))
 }
 
-/// Whether the unroller may clone the loop body (`RAKIT_UNROLL_CLONE`).
+/// Whether if-conversion may speculate a saturating float conversion
+/// (`RAKIT_NO_IFCONV_SAT` disables). It is a handful of ALU ops on x86 and it
+/// guards the common `acc ^= f as u64` arm; refusing it keeps the loop body
+/// branchy.
+pub fn if_convert_saturating() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| !flag("RAKIT_NO_IFCONV_SAT"))
+}
+
+/// Whether the unroller may clone the loop body (`RAKIT_NO_UNROLL_CLONE` off).
 pub fn unroll_clone() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| flag("RAKIT_UNROLL_CLONE"))
+    *V.get_or_init(|| !flag("RAKIT_NO_UNROLL_CLONE"))
+}
+
+/// How many copies of the loop body the clone path emits (`RAKIT_CLONE_FACTOR`,
+/// default 4). Cloning amortizes the loop's test and back-jump over several
+/// independent iterations, which is what keeps a latency-bound kernel's
+/// execution units busy; it does not shorten a carried dependency chain, so the
+/// affine paths keep their own (much larger) factor.
+/// Widest lane count the LCG transform may split a loop into
+/// (`RAKIT_LANE_FACTOR`, default 6). The pass takes the largest even factor that
+/// divides the trip count, so this only caps the search; each lane carries its
+/// own accumulator and forcing term, which is what bounds it in practice.
+pub fn lane_factor() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_LANE_FACTOR") {
+        Some(v) => v.parse().unwrap_or(6).max(1),
+        None => 6,
+    })
+}
+
+pub fn clone_factor() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_CLONE_FACTOR") {
+        Some(v) => v.parse().unwrap_or(crate::passes::unroll::CLONE_FACTOR),
+        None => crate::passes::unroll::CLONE_FACTOR,
+    })
+}
+
+/// Clone factor for a float reduction. The body of such a loop is a latency
+/// chain, so the copies keep scaling until the reorder buffer is full; measured
+/// on a `f32` dot product: 4 -> 6.6 ms, 8 -> 5.2, 12 -> 4.7, 16 -> 4.5, 24 -> 5.0.
+pub fn float_clone_factor() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| match var("RAKIT_FLOAT_CLONE_FACTOR") {
+        Some(v) => v.parse().unwrap_or(crate::passes::unroll::FLOAT_CLONE_FACTOR),
+        None => crate::passes::unroll::FLOAT_CLONE_FACTOR,
+    })
+}
+
+/// Whether the unroller fuses a jump-only successor block into its predecessor
+/// (`RAKIT_NO_MERGE` disables it).
+pub fn merge_blocks_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| !flag("RAKIT_NO_MERGE"))
+}
+
+/// Whether bounds checks in side-effect-free counted loops are removed by
+/// clamping the loop bound to the length.
+///
+/// Off by default: the rewrite is not stable yet (it trips the egraph with a
+/// dangling operand on some inputs), so `RAKIT_BCE=1` opts in for experiments.
+pub fn bounds_check_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| flag("RAKIT_BCE"))
+}
+
+/// Whether loops that compute nothing are removed (`RAKIT_NO_DEAD_LOOP`
+/// disables it). rustc's drop elaboration emits a per-element loop for every
+/// slice drop, even when the element needs no drop.
+pub fn dead_loop_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| !flag("RAKIT_NO_DEAD_LOOP"))
 }
 
 /// Whether the unroller collapses trivial forwarding latches

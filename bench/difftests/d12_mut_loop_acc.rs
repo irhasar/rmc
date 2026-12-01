@@ -1,0 +1,1 @@
+fn main(){ let mut acc:u64=0; let mut cnt:u64=0; for i in 0..20000u64 { let r=&mut acc; *r= r.wrapping_mul(6364136223846793005).wrapping_add(i); cnt^=*r>>17; } let mut h=acc; for _ in 0..50 { h=h.rotate_left(7)^cnt; } println!("{} {} {}",acc,cnt,h); }

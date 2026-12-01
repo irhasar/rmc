@@ -63,7 +63,7 @@ pub fn compile<B: LowerBackend + TargetIsa>(
             RegallocAlgorithm::SinglePass => Algorithm::Fastalloc,
         };
 
-        regalloc2::run_with_ctx(&vcode, vcode.abi.machine_env(), &options, regalloc_ctx)
+        let out = regalloc2::run_with_ctx(&vcode, vcode.abi.machine_env(), &options, regalloc_ctx)
             .map_err(|err| {
                 log::error!(
                     "Register allocation error for vcode\n\
@@ -75,6 +75,23 @@ pub fn compile<B: LowerBackend + TargetIsa>(
                 err
             })
             .expect("register allocation");
+        // `std::env::var` locks a global map, and this runs once per function.
+        static REGALLOC_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *REGALLOC_DEBUG.get_or_init(|| std::env::var_os("RAKIT_REGALLOC_DEBUG").is_some()) {
+            let output = &regalloc_ctx.output;
+            let stack_ops = output.allocs.iter().filter(|a| a.as_stack().is_some()).count();
+            if output.num_spillslots > 0 {
+                eprintln!(
+                    "[ra] name={:?} clif_insts={} vcode_insts={} spillslots={} edits={} stack_ops={}",
+                    f.name,
+                    f.dfg.num_insts(),
+                    vcode.num_insts(),
+                    output.num_spillslots,
+                    output.edits.len(),
+                    stack_ops,
+                );
+            }
+        }
     }
 
     // Run the regalloc checker, if requested.
