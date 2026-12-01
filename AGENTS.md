@@ -6726,3 +6726,33 @@ scratch and green (difftest 14 OK, regressions pass).
 This confirms the earlier finding that a std rebuild does not move these
 workloads: `SipHasher::write` is already MIR-inlined inside std, and the cost is
 the backend's codegen of that body, not a missing inline.
+### p2's partition loop: exactly what is reloaded, and why (diagnosed)
+Fresh profile of p2_mem (sampler, 60 runs, 2045 samples):
+`hashbrown::rustc_entry` 23.2%, **`partition_lomuto_branchless_cyclic` 22.6%**,
+libc 11.3%, `find_inner` 8.4%, `SipHasher::write` 4.9%, `swap_if_less` 4.0%.
+
+The partition symbol is 130 instructions with **65 `(%rsp)` refs and 0 calls**.
+Those are **not regalloc spills**: the `.opt.rakit` dump shows the closure
+environment being built once in `block3` (the preheader) and then **reloaded
+every iteration**:
+
+```
+block3:  v8 = stack_addr ss8; store v0, v8
+         v11 = stack_addr ss0; store v3, v11; store v2, v13(ss0+8); store v8, v14(ss0+16)
+         v18 = stack_addr ss1; store v17, v18
+         v33 = stack_addr ss2; store v0, v33; store v18, v34(ss2+8); store v22, v26(ss2+16); store 0, v28(ss2+24)
+block124: v100 = load v11; v102 = load v11+8; v104 = load v11+16   <- reloaded
+block36:  v110 = load v33; v106 = load v33+24; ...                 <- reloaded
+```
+So the cost is the frontend materialising `ManuallyDrop`, the closure fn
+pointer and `GapGuardRaw` in stack slots, with a load per field per iteration.
+
+**Why `store_forward` does not remove them:** the environment stores a pointer
+*into* another slot (`store v18, ss2+8`, `store v8, ss0+16`), so `ss1`/`ss8`
+escape; and the loads that matter are inside a loop whose latch does not carry
+the store fact, so the must-analysis cannot keep it. This is the documented
+**CPlace / mem2reg (SROA) gap at the frontend**, not something a CLIF pass can
+patch without real escape analysis over loop-carried facts.
+Conclusion: p2's partition needs frontend SROA (keep the env fields in SSA
+values) - a multi-session change in `src/value_and_place.rs`/`analyze.rs`, and
+the only remaining route to p2. Everything cheaper is measured and closed.
