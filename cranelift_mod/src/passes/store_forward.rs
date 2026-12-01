@@ -16,8 +16,8 @@
 
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::{
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::{
     self, Block, Inst, InstBuilder, MemFlagsData, Opcode, StackSlot, Value, types,
 };
 
@@ -1178,7 +1178,7 @@ fn cross_block_entry(
 /// indexed by it rather than a map: the DFS revisits this table once per edge,
 /// and hashing a `Block` on every step was a measurable share of the sweep.
 fn reverse_postorder(
-    cfg: &rakit_codegen::flowgraph::ControlFlowGraph,
+    cfg: &cranelift_codegen::flowgraph::ControlFlowGraph,
     entry: Option<Block>,
     blocks: &[Block],
 ) -> Vec<Block> {

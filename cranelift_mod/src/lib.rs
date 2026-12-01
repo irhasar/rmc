@@ -36,8 +36,8 @@ use std::any::Any;
 use std::env;
 use std::sync::Arc;
 
-use rakit_codegen::isa::TargetIsa;
-use rakit_codegen::settings::{self, Configurable};
+use cranelift_codegen::isa::TargetIsa;
+use cranelift_codegen::settings::{self, Configurable};
 use rustc_codegen_ssa::traits::CodegenBackend;
 use rustc_codegen_ssa::{CompiledModules, CrateInfo, TargetConfig, back};
 use rustc_data_structures::unord::UnordSet;
@@ -85,14 +85,14 @@ mod vtable;
 pub(crate) use crate::passes::{inliner, unroll};
 
 mod prelude {
-    pub(crate) use rakit_codegen::Context;
-    pub(crate) use rakit_codegen::ir::condcodes::{FloatCC, IntCC};
-    pub(crate) use rakit_codegen::ir::function::Function;
-    pub(crate) use rakit_codegen::ir::{
+    pub(crate) use cranelift_codegen::Context;
+    pub(crate) use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+    pub(crate) use cranelift_codegen::ir::function::Function;
+    pub(crate) use cranelift_codegen::ir::{
         AbiParam, Block, FuncRef, Inst, InstBuilder, MemFlagsData, Signature, SourceLoc, StackSlot,
         StackSlotData, StackSlotKind, TrapCode, Type, Value, types,
     };
-    pub(crate) use rakit_module::{self, DataDescription, FuncId, Linkage, Module};
+    pub(crate) use cranelift_module::{self, DataDescription, FuncId, Linkage, Module};
     pub(crate) use rustc_abi::{BackendRepr, FIRST_VARIANT, FieldIdx, Scalar, Size, VariantIdx};
     pub(crate) use rustc_data_structures::fx::FxHashMap;
     pub(crate) use rustc_hir::def_id::{DefId, LOCAL_CRATE};
@@ -209,7 +209,7 @@ impl CodegenBackend for RakitCodegenBackend {
     }
 
     fn print_version(&self) {
-        println!("Rakit version: {}", rakit_codegen::VERSION);
+        println!("Rakit version: {}", cranelift_codegen::VERSION);
     }
 
     fn has_mnemonic(&self, sess: &Session, mnemonic: &str) -> bool {
@@ -368,10 +368,10 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     let flags = settings::Flags::new(flags_builder);
 
     let isa_builder = match sess.opts.cg.target_cpu.as_deref() {
-        Some(NATIVE_CPU) => rakit_native::builder_with_options(true).unwrap(),
+        Some(NATIVE_CPU) => cranelift_native::builder_with_options(true).unwrap(),
         Some(value) => {
             let mut builder =
-                rakit_codegen::isa::lookup(target_tuple.clone()).unwrap_or_else(|err| {
+                cranelift_codegen::isa::lookup(target_tuple.clone()).unwrap_or_else(|err| {
                     sess.dcx().fatal(format!("can't compile for {}: {}", target_tuple, err));
                 });
             if builder.enable(value).is_err() {
@@ -382,7 +382,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
         }
         None => {
             let mut builder =
-                rakit_codegen::isa::lookup(target_tuple.clone()).unwrap_or_else(|err| {
+                cranelift_codegen::isa::lookup(target_tuple.clone()).unwrap_or_else(|err| {
                     sess.dcx().fatal(format!("can't compile for {}: {}", target_tuple, err));
                 });
             if target_tuple.architecture == target_lexicon::Architecture::X86_64 {

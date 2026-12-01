@@ -1,5 +1,5 @@
-use rakit_codegen::isa::TargetFrontendConfig;
-use rakit_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_codegen::isa::TargetFrontendConfig;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use rustc_abi::{Float, Integer, Primitive};
 use rustc_index::IndexVec;
 use rustc_middle::ty::TypeFoldable;
@@ -196,8 +196,8 @@ pub(crate) fn emit_const_copy(
 pub(crate) fn codegen_bitcast(fx: &mut FunctionCx<'_, '_, '_>, dst_ty: Type, val: Value) -> Value {
     let mut flags = MemFlagsData::new();
     flags.set_endianness(match fx.tcx.data_layout.endian {
-        rustc_abi::Endian::Big => rakit_codegen::ir::Endianness::Big,
-        rustc_abi::Endian::Little => rakit_codegen::ir::Endianness::Little,
+        rustc_abi::Endian::Big => cranelift_codegen::ir::Endianness::Big,
+        rustc_abi::Endian::Little => cranelift_codegen::ir::Endianness::Little,
     });
     fx.bcx.ins().bitcast(dst_ty, flags, val)
 }

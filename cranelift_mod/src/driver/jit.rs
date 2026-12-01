@@ -1,10 +1,10 @@
-//! The JIT driver uses [`rakit_jit`] to JIT execute programs without writing any object
+//! The JIT driver uses [`cranelift_jit`] to JIT execute programs without writing any object
 //! files.
 
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 
-use rakit_jit::{JITBuilder, JITModule};
+use cranelift_jit::{JITBuilder, JITModule};
 use rustc_codegen_ssa::CrateInfo;
 use rustc_codegen_ssa::base::{allocator_kind_for_codegen, allocator_shim_contents};
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
@@ -22,7 +22,7 @@ fn create_jit_module(
     crate_info: &CrateInfo,
 ) -> (UnwindModule<JITModule>, Option<DebugContext>) {
     let isa = crate::build_isa(tcx.sess, true);
-    let mut jit_builder = JITBuilder::with_isa(isa, rakit_module::default_libcall_names());
+    let mut jit_builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
     crate::compiler_builtins::register_functions_for_jit(&mut jit_builder);
     jit_builder.symbol_lookup_fn(dep_symbol_lookup_fn(tcx.sess, crate_info.clone()));
     let mut jit_module = UnwindModule::new(
@@ -139,7 +139,7 @@ fn codegen_and_compile_fn<'tcx>(
             .span_fatal(tcx.def_span(instance.def_id()), "Naked asm is not supported in JIT mode");
     }
 
-    rakit_codegen::timing::set_thread_profiler(Box::new(super::MeasuremeProfiler(
+    cranelift_codegen::timing::set_thread_profiler(Box::new(super::MeasuremeProfiler(
         tcx.prof.clone(),
     )));
 

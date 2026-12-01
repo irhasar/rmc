@@ -10,8 +10,8 @@
 //! The pass rewrites such a call into load/store pairs, widest first. It runs
 //! before store forwarding so the destination slot stays visible to it.
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::{self, InstBuilder, LibCall, MemFlagsData, Opcode, types};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::{self, InstBuilder, LibCall, MemFlagsData, Opcode, types};
 
 use crate::pass::{Pass, PassCtx};
 

@@ -7,11 +7,11 @@ mod returning;
 use std::borrow::Cow;
 use std::mem;
 
-use rakit_codegen::ir::{
+use cranelift_codegen::ir::{
     ArgumentPurpose, BlockArg, ExceptionTableData, ExceptionTableItem, ExceptionTag, SigRef,
 };
-use rakit_codegen::isa::CallConv;
-use rakit_module::ModuleError;
+use cranelift_codegen::isa::CallConv;
+use cranelift_module::ModuleError;
 use rustc_abi::{CanonAbi, ExternAbi, X86Call};
 use rustc_codegen_ssa::base::is_call_from_compiler_builtins_to_upstream_monomorphization;
 use rustc_codegen_ssa::diagnostics::CompilerBuiltinsCannotCall;

@@ -3,7 +3,7 @@ use std::ffi::c_int;
 #[cfg(feature = "jit")]
 use std::ffi::c_void;
 
-use rakit_codegen::ir::{Type, types};
+use cranelift_codegen::ir::{Type, types};
 
 // FIXME replace with core::ffi::c_size_t once stabilized
 #[allow(non_camel_case_types)]
@@ -49,7 +49,7 @@ macro_rules! builtin_functions {
         }
 
         #[cfg(feature = "jit")]
-        pub(crate) fn $register(builder: &mut rakit_jit::JITBuilder) {
+        pub(crate) fn $register(builder: &mut cranelift_jit::JITBuilder) {
             for (name, val) in [$($(#[$attr])? (stringify!($name), $name as *const u8)),*] {
                 builder.symbol(name, val);
             }

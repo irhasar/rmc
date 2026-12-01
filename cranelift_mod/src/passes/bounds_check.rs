@@ -17,8 +17,8 @@
 
 use std::collections::BTreeSet;
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::{self, condcodes::IntCC, Block, Inst, InstBuilder, Opcode, Value};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::{self, condcodes::IntCC, Block, Inst, InstBuilder, Opcode, Value};
 
 fn successors(func: &ir::Function, b: Block) -> Option<Vec<Block>> {
     let term = func.layout.last_inst(b)?;
@@ -556,13 +556,13 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
         }
     }
     if std::env::var_os("RAKIT_BCE_DEBUG").is_some() {
-        let flags = rakit_codegen::settings::Flags::new(rakit_codegen::settings::builder());
-        match rakit_codegen::verifier::verify_function(func, &flags) {
+        let flags = cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
+        match cranelift_codegen::verifier::verify_function(func, &flags) {
             Ok(()) => eprintln!("[bce] {:?}: verifies", h),
             Err(e) => {
                 eprintln!("[bce] {:?}: VERIFY FAILED: {}", h, e);
                 let mut out = String::new();
-                let _ = rakit_codegen::write::write_function(&mut out, func);
+                let _ = cranelift_codegen::write::write_function(&mut out, func);
                 // Write to a private, per-process file created with O_EXCL so a
                 // predictable path in a shared temp dir cannot be redirected by
                 // another user's symlink (CWE-59). Best-effort, debug-only.

@@ -1,12 +1,12 @@
-use rakit_codegen::Context;
-use rakit_codegen::control::ControlPlane;
-use rakit_codegen::ir::Signature;
-use rakit_codegen::isa::{TargetFrontendConfig, TargetIsa};
-use rakit_module::{
+use cranelift_codegen::Context;
+use cranelift_codegen::control::ControlPlane;
+use cranelift_codegen::ir::Signature;
+use cranelift_codegen::isa::{TargetFrontendConfig, TargetIsa};
+use cranelift_module::{
     DataDescription, DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleDeclarations,
     ModuleReloc, ModuleResult,
 };
-use rakit_object::{ObjectModule, ObjectProduct};
+use cranelift_object::{ObjectModule, ObjectProduct};
 
 use crate::UnwindContext;
 
@@ -32,8 +32,8 @@ impl UnwindModule<ObjectModule> {
 }
 
 #[cfg(feature = "jit")]
-impl UnwindModule<rakit_jit::JITModule> {
-    pub(crate) fn finalize_definitions(mut self) -> rakit_jit::JITModule {
+impl UnwindModule<cranelift_jit::JITModule> {
+    pub(crate) fn finalize_definitions(mut self) -> cranelift_jit::JITModule {
         self.module.finalize_definitions().unwrap();
         unsafe { self.unwind_context.register_jit(&self.module) };
         self.module

@@ -8,9 +8,9 @@
 //! pattern is cleanly recoverable and halves the number of recursive calls.
 //! The rewrite is only applied when every piece matches exactly (self-call,
 //! identity base, `+` of the two call results), so it is conservative.
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::condcodes::IntCC;
-use rakit_codegen::ir::{self, Block, Inst, InstBuilder, Opcode, Value};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{self, Block, Inst, InstBuilder, Opcode, Value};
 
 /// Returns whether a self-recursive linear recurrence was rewritten.
 pub fn run(func: &mut ir::Function) -> bool {

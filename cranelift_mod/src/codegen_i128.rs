@@ -1,6 +1,6 @@
 //! Replaces 128-bit operators with lang item calls where necessary
 
-use rakit_codegen::ir::ArgumentPurpose;
+use cranelift_codegen::ir::ArgumentPurpose;
 
 use crate::prelude::*;
 

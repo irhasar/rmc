@@ -2,8 +2,8 @@
 
 use std::cmp::Ordering;
 
-use rakit_codegen::ir;
-use rakit_module::*;
+use cranelift_codegen::ir;
+use cranelift_module::*;
 use rustc_const_eval::interpret::CTFE_ALLOC_SALT;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;

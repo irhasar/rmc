@@ -6825,3 +6825,32 @@ Created `cranelift_mod/` at the repo root: the same compiler, restructured.
   programs print byte-identical output to the `rakit/` tree and `.text` is
   identical in size (only `.debug_str` differs — the build path is longer).
   See `cranelift_mod/PATCHES.md`.
+
+## Session (2026-11-30, follow-up) — `cranelift_mod` vendor is ORIGINAL cranelift
+Supersedes the vendor part of the entry above. The first version renamed the
+vendored crates to `rakit-*`; this version keeps the **original cranelift
+names**, so the patches contain real code changes and zero rename noise.
+- `vendor/` now holds only what is actually patched, pristine and un-renamed:
+  `cranelift-codegen` 0.137.0, `cranelift-object` 0.137.0, and
+  `regalloc2-0.15.3`. The other 13 cranelift crates (frontend, module, native,
+  jit, entity, bforest, bitset, control, isle, codegen-shared, codegen-meta,
+  assembler-x64, assembler-x64-meta, srcgen) are ordinary **crates.io** deps
+  again, exactly like upstream `cg_clif`. Wired with `[patch.crates-io]` for
+  the two patched crates plus `regalloc2`.
+- `src/` uses `cranelift_codegen::…` / `cranelift_object::…` etc. again (156
+  use sites sed'd back). The backend crate itself is still
+  `rustc_codegen_rakit`, and its own knobs are still `RAKIT_*` — only the
+  *dependency* names reverted.
+- **Generating a rename-free patch.** Naively reverse-renaming the modified
+  tree does not work (55 files differ instead of 19, because identifiers inside
+  paths and prose — `cranelift-codegen/meta/...`, `"cranelift.dbg."` — are
+  ambiguous after a many-to-one rename). The patch was instead produced by a
+  **line-wise merge**: normalise pristine per line, align it against the
+  modified file with `difflib`, then emit **pristine's own line verbatim for
+  every equal line** and the modified line (un-normalised) only where we
+  changed something. The result: `vendor-0001-codegen-modifications.patch`
+  (4295 lines, 4057 changed) has **0 occurrences of `rakit`**, and applies
+  cleanly to pristine cranelift.
+- **Verified**: `./y.sh build --sysroot rakit` succeeds and all 9 benchmark
+  programs print byte-identical output to `rakit/`; `.text` is byte-identical
+  in size (p1 794538, p4 797506). So the restructure changes no codegen.

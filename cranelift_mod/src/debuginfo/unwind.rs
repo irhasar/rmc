@@ -1,10 +1,10 @@
 //! Unwind info generation (`.eh_frame`)
 
-use rakit_codegen::MachExceptionHandler;
-use rakit_codegen::ir::Endianness;
-use rakit_codegen::isa::unwind::UnwindInfo;
-use rakit_module::DataId;
-use rakit_object::ObjectProduct;
+use cranelift_codegen::MachExceptionHandler;
+use cranelift_codegen::ir::Endianness;
+use cranelift_codegen::isa::unwind::UnwindInfo;
+use cranelift_module::DataId;
+use cranelift_object::ObjectProduct;
 use gimli::write::{Address, CieId, EhFrame, FrameTable, Section};
 use gimli::{Encoding, Format, RunTimeEndian};
 
@@ -250,10 +250,10 @@ impl UnwindContext {
     }
 
     #[cfg(all(feature = "jit", windows))]
-    pub(crate) unsafe fn register_jit(self, _jit_module: &rakit_jit::JITModule) {}
+    pub(crate) unsafe fn register_jit(self, _jit_module: &cranelift_jit::JITModule) {}
 
     #[cfg(all(feature = "jit", not(windows)))]
-    pub(crate) unsafe fn register_jit(self, jit_module: &rakit_jit::JITModule) {
+    pub(crate) unsafe fn register_jit(self, jit_module: &cranelift_jit::JITModule) {
         use std::mem::ManuallyDrop;
 
         let mut eh_frame = EhFrame::from(super::emit::WriterRelocate::new(self.endian));

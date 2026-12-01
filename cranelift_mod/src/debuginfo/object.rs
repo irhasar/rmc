@@ -1,5 +1,5 @@
-use rakit_module::{DataId, FuncId};
-use rakit_object::ObjectProduct;
+use cranelift_module::{DataId, FuncId};
+use cranelift_object::ObjectProduct;
 use gimli::SectionId;
 use object::write::{Relocation, StandardSection, StandardSegment};
 use object::{RelocationEncoding, RelocationFlags, SectionKind};

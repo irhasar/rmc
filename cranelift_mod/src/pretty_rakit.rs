@@ -59,10 +59,10 @@
 use std::fmt;
 use std::io::Write;
 
-use rakit_codegen::entity::SecondaryMap;
-use rakit_codegen::ir::entities::AnyEntity;
-use rakit_codegen::isa::TargetIsa;
-use rakit_codegen::write::{FuncWriter, PlainWriter};
+use cranelift_codegen::entity::SecondaryMap;
+use cranelift_codegen::ir::entities::AnyEntity;
+use cranelift_codegen::isa::TargetIsa;
+use cranelift_codegen::write::{FuncWriter, PlainWriter};
 use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_session::Session;
 use rustc_session::config::{OutputFilenames, OutputType};
@@ -306,14 +306,14 @@ pub(crate) fn write_rakit_file(
     output_filenames: &OutputFilenames,
     symbol_name: &str,
     postfix: &str,
-    isa: &dyn rakit_codegen::isa::TargetIsa,
-    func: &rakit_codegen::ir::Function,
+    isa: &dyn cranelift_codegen::isa::TargetIsa,
+    func: &cranelift_codegen::ir::Function,
     mut rakit_comments: &CommentWriter,
 ) {
     // FIXME work around filename too long errors
     write_ir_file(output_filenames, &format!("{}.{}.rakit", symbol_name, postfix), |file| {
         let mut rakit = format_rakit_ir_header(isa, symbol_name);
-        rakit_codegen::write::decorate_function(&mut rakit_comments, &mut rakit, func).unwrap();
+        cranelift_codegen::write::decorate_function(&mut rakit_comments, &mut rakit, func).unwrap();
 
         file.write_all(rakit.as_bytes())?;
         Ok(())
@@ -326,7 +326,7 @@ impl fmt::Debug for FunctionCx<'_, '_, '_> {
         writeln!(f, "{:?}", self.local_map)?;
 
         let mut rakit = String::new();
-        ::rakit_codegen::write::decorate_function(
+        ::cranelift_codegen::write::decorate_function(
             &mut &self.rakit_comments,
             &mut rakit,
             self.bcx.func,

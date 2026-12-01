@@ -1,7 +1,7 @@
 //! Codegen SIMD intrinsics.
 
-use rakit_codegen::ir::immediates::Offset32;
-use rakit_codegen::ir::{InstructionData, Opcode, ValueDef};
+use cranelift_codegen::ir::immediates::Offset32;
+use cranelift_codegen::ir::{InstructionData, Opcode, ValueDef};
 use rustc_abi::Endian;
 use rustc_middle::ty::SimdAlign;
 use rustc_target::spec::Arch;

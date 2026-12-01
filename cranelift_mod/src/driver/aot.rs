@@ -1,4 +1,4 @@
-//! The AOT driver uses [`rakit_object`] to write object files suitable for linking into a
+//! The AOT driver uses [`cranelift_object`] to write object files suitable for linking into a
 //! standalone executable.
 
 use std::convert::Infallible;
@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use rakit_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::{ObjectBuilder, ObjectModule};
 use rustc_ast::expand::allocator::AllocatorMethod;
 use rustc_attr_ir::Linkage as RLinkage;
 use rustc_codegen_ssa::back::lto::ThinModule;
@@ -47,7 +47,7 @@ fn make_module(tcx: TyCtxt<'_>, cgu_name: &str) -> AotModule {
     let mut builder = ObjectBuilder::new(
         isa,
         cgu_name.to_owned() + ".o",
-        rakit_module::default_libcall_names(),
+        cranelift_module::default_libcall_names(),
     )
     .unwrap();
 
@@ -104,11 +104,11 @@ fn emit_module(
         debug.emit(&mut product);
     }
 
-    if product.object.format() == rakit_object::object::BinaryFormat::Elf {
+    if product.object.format() == cranelift_object::object::BinaryFormat::Elf {
         let comment_section = product.object.add_section(
             Vec::new(),
             b".comment".to_vec(),
-            rakit_object::object::SectionKind::OtherString,
+            cranelift_object::object::SectionKind::OtherString,
         );
         let mut producer = vec![0];
         producer.extend(producer_str.as_bytes());
@@ -221,9 +221,9 @@ fn compile_cgu(
 ) -> Result<CompiledModule, String> {
     prof.generic_activity_with_arg("compile functions", &*cgu_name).run(|| {
         if crate::rakitprof::enabled() {
-            rakit_codegen::timing::set_thread_profiler(Box::new(crate::rakitprof::PassProfiler));
+            cranelift_codegen::timing::set_thread_profiler(Box::new(crate::rakitprof::PassProfiler));
         } else {
-            rakit_codegen::timing::set_thread_profiler(Box::new(super::MeasuremeProfiler(
+            cranelift_codegen::timing::set_thread_profiler(Box::new(super::MeasuremeProfiler(
                 prof.clone(),
             )));
         }

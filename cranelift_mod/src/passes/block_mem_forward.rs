@@ -17,7 +17,7 @@
 //! PHI machinery is needed; within a block the source definition always
 //! dominates the load.
 
-use rakit_codegen::ir::{self, InstructionData, Opcode};
+use cranelift_codegen::ir::{self, InstructionData, Opcode};
 
 use crate::pass::{Pass, PassCtx};
 

@@ -1,8 +1,8 @@
 //! Peephole optimizations that can be performed while creating rakit ir.
 
-use rakit_codegen::ir::condcodes::IntCC;
-use rakit_codegen::ir::{InstructionData, Opcode, Value, ValueDef};
-use rakit_frontend::FunctionBuilder;
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{InstructionData, Opcode, Value, ValueDef};
+use cranelift_frontend::FunctionBuilder;
 
 /// If the given value was produced by the lowering of `Rvalue::Not` return the input and true,
 /// otherwise return the given value and false.

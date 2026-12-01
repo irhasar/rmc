@@ -1,6 +1,6 @@
 //! A conservative function inliner operating on RAKIT.
 //!
-//! Rakit's [`rakit_codegen::Context::inline`] provides the mechanics of
+//! Rakit's [`cranelift_codegen::Context::inline`] provides the mechanics of
 //! inlining but deliberately leaves the heuristics and the callee bodies to the
 //! embedder. rakit emits one RAKIT function per mono item and, without this
 //! pass, never inlines calls, so even tiny helpers such as a three-`add` chain
@@ -12,8 +12,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap as FxHashMap;
 
-use rakit_codegen::inline::{Inline, InlineCommand};
-use rakit_codegen::ir;
+use cranelift_codegen::inline::{Inline, InlineCommand};
+use cranelift_codegen::ir;
 
 /// Largest callee (in RAKIT instructions) we are willing to inline.
 pub const MAX_CALLEE_INSTS: usize = 128;
@@ -219,7 +219,7 @@ fn inline_budget(caller_insts: usize) -> usize {
     cap.clamp(MIN_GROWTH, INLINE_BUDGET)
 }
 
-/// Recover the [`FuncId`](rakit_module::FuncId) behind a direct call.
+/// Recover the [`FuncId`](cranelift_module::FuncId) behind a direct call.
 ///
 /// `Module::declare_func_in_func` encodes the callee as a user external name
 /// whose index is the `FuncId`, so this reverses that encoding.

@@ -7,9 +7,9 @@ mod object;
 mod types;
 mod unwind;
 
-use rakit_codegen::ir::Endianness;
-use rakit_codegen::isa::TargetIsa;
-use rakit_module::DataId;
+use cranelift_codegen::ir::Endianness;
+use cranelift_codegen::isa::TargetIsa;
+use cranelift_module::DataId;
 use gimli::write::{
     Address, AttributeValue, DwarfUnit, Expression, FileId, LineProgram, LineString, Range,
     RangeList, UnitEntryId,
@@ -32,7 +32,7 @@ use crate::debuginfo::emit::{address_for_data, address_for_func};
 use crate::prelude::*;
 
 pub(crate) fn producer(sess: &Session) -> String {
-    format!("rustc version {} with rakit {}", sess.cfg_version, rakit_codegen::VERSION)
+    format!("rustc version {} with rakit {}", sess.cfg_version, cranelift_codegen::VERSION)
 }
 
 pub(crate) struct DebugContext {

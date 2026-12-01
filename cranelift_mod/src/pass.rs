@@ -1,7 +1,7 @@
 //! A minimal pass manager and the context a pass runs in.
 
-use rakit_codegen::Context;
-use rakit_module::Module;
+use cranelift_codegen::Context;
+use cranelift_module::Module;
 
 use crate::analyses::Analyses;
 

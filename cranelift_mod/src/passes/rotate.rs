@@ -35,9 +35,9 @@
 
 use std::collections::HashSet as FxHashSet;
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::condcodes::IntCC;
-use rakit_codegen::ir::{self, Block, BlockArg, Inst, InstBuilder, Opcode, Value};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{self, Block, BlockArg, Inst, InstBuilder, Opcode, Value};
 
 /// Everything the rewrite needs, gathered while `func` is only borrowed shared.
 struct Prepared {

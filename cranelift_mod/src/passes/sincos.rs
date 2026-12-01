@@ -4,11 +4,11 @@
 //! `sinf` + `cosf`. Only pairs where the sin call's block dominates the cos
 //! call's block are fused, so the `sincosf` call and its two loads are
 //! well-defined at every use of either result.
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::{
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::{
     self, AbiParam, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Type, Value,
 };
-use rakit_module::{Linkage, Module};
+use cranelift_module::{Linkage, Module};
 
 /// Returns whether any `sin`/`cos` pair was fused into one `sincos` call.
 pub fn run(
@@ -146,6 +146,6 @@ fn call_name(module: &dyn Module, func: &ir::Function, func_ref: ir::FuncRef) ->
         return None;
     };
     let index = func.params.user_named_funcs()[reff].index;
-    let func_id = rakit_module::FuncId::from_u32(index);
+    let func_id = cranelift_module::FuncId::from_u32(index);
     module.declarations().get_function_decl(func_id).name.clone()
 }

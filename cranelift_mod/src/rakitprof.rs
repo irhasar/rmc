@@ -1,6 +1,6 @@
 //! Opt-in wall-clock accounting for Rakit's own passes.
 //!
-//! rakit installs a [`Profiler`](rakit_codegen::timing::Profiler) that
+//! rakit installs a [`Profiler`](cranelift_codegen::timing::Profiler) that
 //! routes pass timings into rustc's self-profile. That is the right thing when
 //! `-Zself-profile` is used, but it costs a `SelfProfilerRef` guard per pass even
 //! when the user did not ask for a profile. With `RAKIT_IR_TIME=1` this
@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use rakit_codegen::timing::{ALL_PASSES, NUM_PASSES, Pass, Profiler};
+use cranelift_codegen::timing::{ALL_PASSES, NUM_PASSES, Pass, Profiler};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 

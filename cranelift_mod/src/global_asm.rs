@@ -1,4 +1,4 @@
-//! The AOT driver uses [`rakit_object`] to write object files suitable for linking into a
+//! The AOT driver uses [`cranelift_object`] to write object files suitable for linking into a
 //! standalone executable.
 
 use std::fmt::Write as _;

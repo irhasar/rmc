@@ -1,7 +1,7 @@
 //! Write the debuginfo into an object file.
 
-use rakit_module::{DataId, FuncId};
-use rakit_object::ObjectProduct;
+use cranelift_module::{DataId, FuncId};
+use cranelift_object::ObjectProduct;
 use gimli::write::{Address, AttributeValue, EndianVec, Result, Sections, Writer};
 use gimli::{RunTimeEndian, SectionId};
 use rustc_data_structures::fx::FxHashMap;
@@ -80,7 +80,7 @@ impl WriterRelocate {
 
     /// Perform the collected relocations to be usable for JIT usage.
     #[cfg(all(feature = "jit", not(windows)))]
-    pub(super) fn relocate_for_jit(mut self, jit_module: &rakit_jit::JITModule) -> Vec<u8> {
+    pub(super) fn relocate_for_jit(mut self, jit_module: &cranelift_jit::JITModule) -> Vec<u8> {
         for reloc in self.relocs.drain(..) {
             match reloc.name {
                 super::DebugRelocName::Section(_) => unreachable!(),

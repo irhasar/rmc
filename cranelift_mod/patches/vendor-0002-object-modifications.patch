@@ -1,50 +1,6 @@
-diff -ruN a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml	2026-12-01 01:20:51.733084169 +0000
-+++ b/Cargo.toml	2026-12-01 01:20:51.736084165 +0000
-@@ -48,6 +48,7 @@
- default-features = false
- 
- [dependencies.rakit-codegen]
-+path = "../rakit-codegen"
- version = "0.137.0"
- features = [
-     "unwind",
-@@ -56,10 +57,12 @@
- default-features = false
- 
- [dependencies.rakit-control]
-+path = "../rakit-control"
- version = "0.137.0"
- default-features = false
- 
- [dependencies.rakit-module]
-+path = "../rakit-module"
- version = "0.137.0"
- 
- [dependencies.gimli]
-@@ -89,6 +92,7 @@
- version = "0.13.5"
- 
- [dev-dependencies.rakit-codegen]
-+path = "../rakit-codegen"
- version = "0.137.0"
- features = [
-     "unwind",
-@@ -98,9 +102,11 @@
- default-features = false
- 
- [dev-dependencies.rakit-entity]
-+path = "../rakit-entity"
- version = "0.137.0"
- 
- [dev-dependencies.rakit-frontend]
-+path = "../rakit-frontend"
- version = "0.137.0"
- 
- [lints.clippy]
-diff -ruN a/src/backend.rs b/src/backend.rs
---- a/src/backend.rs	2026-12-01 01:20:51.734084168 +0000
-+++ b/src/backend.rs	2026-12-01 01:20:51.736084165 +0000
+diff -ruN a/cranelift-object/src/backend.rs b/cranelift-object/src/backend.rs
+--- a/cranelift-object/src/backend.rs	2026-12-01 01:37:39.779642436 +0000
++++ b/cranelift-object/src/backend.rs	2026-12-01 01:37:39.783642430 +0000
 @@ -495,6 +495,7 @@
                  decl.linkage_name(data_id).into_owned(),
              ));
@@ -80,7 +36,7 @@ diff -ruN a/src/backend.rs b/src/backend.rs
 +            // Emit each function into its own uniquely named section so that the linker's
 +            // `--gc-sections` pass can actually discard unreferenced functions.
 +            //
-+            // Upstream rakit-object passes the literal name `b"subsection"` here, which
++            // Upstream cranelift-object passes the literal name `b"subsection"` here, which
 +            // makes every function land in identically named `.text.subsection` sections. The
 +            // linker merges those and can then only keep or drop *all* of them at once, so
 +            // dead functions survive into the final binary. Naming the section after the

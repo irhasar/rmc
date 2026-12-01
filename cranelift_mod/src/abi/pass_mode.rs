@@ -1,6 +1,6 @@
 //! Argument passing
 
-use rakit_codegen::ir::ArgumentPurpose;
+use cranelift_codegen::ir::ArgumentPurpose;
 use rustc_abi::{Reg, RegKind};
 use rustc_target::callconv::{
     ArgAbi, ArgAttributes, ArgExtension as RustcArgExtension, CastTarget, IndirectMode, PassMode,

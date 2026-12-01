@@ -1,59 +1,6 @@
-diff -ruN a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml	2026-12-01 01:20:51.679084247 +0000
-+++ b/Cargo.toml	2026-12-01 01:20:51.702084214 +0000
-@@ -126,22 +126,28 @@
- default-features = false
- 
- [dependencies.rakit-assembler-x64]
-+path = "../rakit-assembler-x64"
- version = "0.137.0"
- 
- [dependencies.rakit-bforest]
-+path = "../rakit-bforest"
- version = "0.137.0"
- 
- [dependencies.rakit-bitset]
-+path = "../rakit-bitset"
- version = "0.137.0"
- 
- [dependencies.rakit-codegen-shared]
-+path = "../rakit-codegen-shared"
- version = "0.137.0"
- 
- [dependencies.rakit-control]
-+path = "../rakit-control"
- version = "0.137.0"
- default-features = false
- 
- [dependencies.rakit-entity]
-+path = "../rakit-entity"
- version = "0.137.0"
- 
- [dependencies.gimli]
-@@ -176,7 +182,7 @@
- optional = true
- 
- [dependencies.regalloc2]
--version = "0.15.2"
-+path = "../regalloc2-0.15.3"
- features = ["checker"]
- 
- [dependencies.rustc-hash]
-@@ -239,9 +245,11 @@
- version = "3.1.1"
- 
- [build-dependencies.rakit-codegen-meta]
-+path = "../rakit-codegen-meta"
- version = "0.137.0"
- 
- [build-dependencies.rakit-isle]
-+path = "../rakit-isle"
- version = "=0.137.0"
- 
- [lints.clippy]
-diff -ruN a/src/context.rs b/src/context.rs
---- a/src/context.rs	2026-12-01 01:20:51.694084225 +0000
-+++ b/src/context.rs	2026-12-01 01:20:51.702084214 +0000
+diff -ruN a/cranelift-codegen/src/context.rs b/cranelift-codegen/src/context.rs
+--- a/cranelift-codegen/src/context.rs	2026-12-01 01:37:39.728642508 +0000
++++ b/cranelift-codegen/src/context.rs	2026-12-01 01:37:39.758642466 +0000
 @@ -193,6 +193,30 @@
  
          if opt_level != OptLevel::None {
@@ -85,17 +32,17 @@ diff -ruN a/src/context.rs b/src/context.rs
          }
  
          Ok(())
-diff -ruN a/src/inline.rs b/src/inline.rs
---- a/src/inline.rs	2026-12-01 01:20:51.698084219 +0000
-+++ b/src/inline.rs	2026-12-01 01:20:51.728084177 +0000
+diff -ruN a/cranelift-codegen/src/inline.rs b/cranelift-codegen/src/inline.rs
+--- a/cranelift-codegen/src/inline.rs	2026-12-01 01:37:39.729642507 +0000
++++ b/cranelift-codegen/src/inline.rs	2026-12-01 01:37:39.776642440 +0000
 @@ -7,7 +7,7 @@
  //! have been marked the equivalent of `#[inline(never)]`, etc... Only the
- //! Rakit user can understand these aspects of the full compilation
+ //! Cranelift user can understand these aspects of the full compilation
  //! pipeline, and these things can be very different between (say) Wasmtime and
--//! `cg_rakit`. Therefore, this module does not attempt to define heuristics for
-+//! `rakit`. Therefore, this module does not attempt to define heuristics for
+-//! `cg_clif`. Therefore, this module does not attempt to define heuristics for
++//! `cranelift`. Therefore, this module does not attempt to define heuristics for
  //! when inlining a particular call is likely beneficial. This module only
- //! provides hooks for the Rakit user to define whether a given call should
+ //! provides hooks for the Cranelift user to define whether a given call should
  //! be inlined or not, and the mechanics to inline a callee into a particular
 @@ -1364,7 +1364,7 @@
      let mut entity_map = EntityMap::default();
@@ -200,9 +147,9 @@ diff -ruN a/src/inline.rs b/src/inline.rs
  /// Copy `ir::SigRef`s from the callee into the caller.
  fn create_sig_refs(func: &mut ir::Function, callee: &ir::Function) -> u32 {
      let offset = func.dfg.signatures.len();
-diff -ruN a/src/ir/memflags.rs b/src/ir/memflags.rs
---- a/src/ir/memflags.rs	2026-12-01 01:20:51.681084244 +0000
-+++ b/src/ir/memflags.rs	2026-12-01 01:20:51.725084181 +0000
+diff -ruN a/cranelift-codegen/src/ir/memflags.rs b/cranelift-codegen/src/ir/memflags.rs
+--- a/cranelift-codegen/src/ir/memflags.rs	2026-12-01 01:37:39.731642504 +0000
++++ b/cranelift-codegen/src/ir/memflags.rs	2026-12-01 01:37:39.775642441 +0000
 @@ -174,6 +174,21 @@
          }
      }
@@ -225,9 +172,9 @@ diff -ruN a/src/ir/memflags.rs b/src/ir/memflags.rs
      /// Create a set of flags representing an access from a "trusted" address, meaning it's
      /// known to be aligned and non-trapping.
      pub const fn trusted() -> Self {
-diff -ruN a/src/ir/types.rs b/src/ir/types.rs
---- a/src/ir/types.rs	2026-12-01 01:20:51.682084242 +0000
-+++ b/src/ir/types.rs	2026-12-01 01:20:51.725084181 +0000
+diff -ruN a/cranelift-codegen/src/ir/types.rs b/cranelift-codegen/src/ir/types.rs
+--- a/cranelift-codegen/src/ir/types.rs	2026-12-01 01:37:39.732642503 +0000
++++ b/cranelift-codegen/src/ir/types.rs	2026-12-01 01:37:39.775642441 +0000
 @@ -34,6 +34,16 @@
  include!(concat!(env!("OUT_DIR"), "/types.rs"));
  
@@ -245,9 +192,9 @@ diff -ruN a/src/ir/types.rs b/src/ir/types.rs
      /// Get the lane type of this SIMD vector type.
      ///
      /// A lane type is the same as a SIMD vector type with one lane, so it returns itself.
-diff -ruN a/src/isa/unwind/systemv.rs b/src/isa/unwind/systemv.rs
---- a/src/isa/unwind/systemv.rs	2026-12-01 01:20:51.692084228 +0000
-+++ b/src/isa/unwind/systemv.rs	2026-12-01 01:20:51.718084191 +0000
+diff -ruN a/cranelift-codegen/src/isa/unwind/systemv.rs b/cranelift-codegen/src/isa/unwind/systemv.rs
+--- a/cranelift-codegen/src/isa/unwind/systemv.rs	2026-12-01 01:37:39.745642484 +0000
++++ b/cranelift-codegen/src/isa/unwind/systemv.rs	2026-12-01 01:37:39.770642448 +0000
 @@ -171,6 +171,14 @@
  ) -> CodegenResult<UnwindInfo> {
      let mut instructions = vec![];
@@ -285,9 +232,9 @@ diff -ruN a/src/isa/unwind/systemv.rs b/src/isa/unwind/systemv.rs
                      cfa_offset += size;
                      instructions.push((
                          instruction_offset,
-diff -ruN a/src/isa/x64/abi.rs b/src/isa/x64/abi.rs
---- a/src/isa/x64/abi.rs	2026-12-01 01:20:51.693084227 +0000
-+++ b/src/isa/x64/abi.rs	2026-12-01 01:20:51.713084198 +0000
+diff -ruN a/cranelift-codegen/src/isa/x64/abi.rs b/cranelift-codegen/src/isa/x64/abi.rs
+--- a/cranelift-codegen/src/isa/x64/abi.rs	2026-12-01 01:37:39.746642483 +0000
++++ b/cranelift-codegen/src/isa/x64/abi.rs	2026-12-01 01:37:39.766642454 +0000
 @@ -541,10 +541,13 @@
          _isa_flags: &x64_settings::Flags,
          frame_layout: &FrameLayout,
@@ -362,9 +309,9 @@ diff -ruN a/src/isa/x64/abi.rs b/src/isa/x64/abi.rs
  
          // Return FrameLayout structure.
          FrameLayout {
-diff -ruN a/src/isa/x64/inst/emit.rs b/src/isa/x64/inst/emit.rs
---- a/src/isa/x64/inst/emit.rs	2026-12-01 01:20:51.693084227 +0000
-+++ b/src/isa/x64/inst/emit.rs	2026-12-01 01:20:51.714084197 +0000
+diff -ruN a/cranelift-codegen/src/isa/x64/inst/emit.rs b/cranelift-codegen/src/isa/x64/inst/emit.rs
+--- a/cranelift-codegen/src/isa/x64/inst/emit.rs	2026-12-01 01:37:39.746642483 +0000
++++ b/cranelift-codegen/src/isa/x64/inst/emit.rs	2026-12-01 01:37:39.767642453 +0000
 @@ -21,6 +21,12 @@
      // Handle an unsigned int, which is the "easy" case: a signed conversion
      // will do the right thing.
@@ -378,9 +325,9 @@ diff -ruN a/src/isa/x64/inst/emit.rs b/src/isa/x64/inst/emit.rs
      if to_f64 {
          asm::inst::cvtsi2sdq_a::new(dst, src).emit(sink, info, state);
      } else {
-diff -ruN a/src/isa/x64/inst/unwind/systemv.rs b/src/isa/x64/inst/unwind/systemv.rs
---- a/src/isa/x64/inst/unwind/systemv.rs	2026-12-01 01:20:51.693084227 +0000
-+++ b/src/isa/x64/inst/unwind/systemv.rs	2026-12-01 01:20:51.715084195 +0000
+diff -ruN a/cranelift-codegen/src/isa/x64/inst/unwind/systemv.rs b/cranelift-codegen/src/isa/x64/inst/unwind/systemv.rs
+--- a/cranelift-codegen/src/isa/x64/inst/unwind/systemv.rs	2026-12-01 01:37:39.747642481 +0000
++++ b/cranelift-codegen/src/isa/x64/inst/unwind/systemv.rs	2026-12-01 01:37:39.767642453 +0000
 @@ -99,15 +99,17 @@
          AbiParam, Function, InstBuilder, Signature, StackSlotData, StackSlotKind, types,
      };
@@ -425,8 +372,8 @@ diff -ruN a/src/isa/x64/inst/unwind/systemv.rs b/src/isa/x64/inst/unwind/systemv
 +            ABIMachineSpec, FrameLayout, FunctionCalls, MachInstEmit, VCodeConstants, Writable,
 +        };
 +        use crate::settings::builder;
-+        use rakit_assembler_x64 as asm;
-+        use rakit_control::ControlPlane;
++        use cranelift_assembler_x64 as asm;
++        use cranelift_control::ControlPlane;
 +
 +        struct Mapper;
 +        impl RegisterMapper<crate::machinst::Reg> for Mapper {
@@ -598,9 +545,9 @@ diff -ruN a/src/isa/x64/inst/unwind/systemv.rs b/src/isa/x64/inst/unwind/systemv
              .expect("expect backend creation to succeed");
  
          let mut context = Context::for_function(create_multi_return_function(CallConv::SystemV));
-diff -ruN a/src/isa/x64/inst.isle b/src/isa/x64/inst.isle
---- a/src/isa/x64/inst.isle	2026-12-01 01:20:51.694084225 +0000
-+++ b/src/isa/x64/inst.isle	2026-12-01 01:20:51.714084197 +0000
+diff -ruN a/cranelift-codegen/src/isa/x64/inst.isle b/cranelift-codegen/src/isa/x64/inst.isle
+--- a/cranelift-codegen/src/isa/x64/inst.isle	2026-12-01 01:37:39.747642481 +0000
++++ b/cranelift-codegen/src/isa/x64/inst.isle	2026-12-01 01:37:39.766642454 +0000
 @@ -411,6 +411,15 @@
  (rule (reg_mem_to_reg_mem_imm (RegMem.Mem addr))
        (RegMemImm.Mem addr))
@@ -614,12 +561,12 @@ diff -ruN a/src/isa/x64/inst.isle b/src/isa/x64/inst.isle
 +(decl const64_pool_amode (u64) SyntheticAmode)
 +(extern constructor const64_pool_amode const64_pool_amode)
 +
- ;; Put the given rakit value into a `RegMem` operand.
+ ;; Put the given clif value into a `RegMem` operand.
  ;;
  ;; Asserts that the value fits into a single register, and doesn't require
-diff -ruN a/src/isa/x64/lower/isle.rs b/src/isa/x64/lower/isle.rs
---- a/src/isa/x64/lower/isle.rs	2026-12-01 01:20:51.694084225 +0000
-+++ b/src/isa/x64/lower/isle.rs	2026-12-01 01:20:51.715084195 +0000
+diff -ruN a/cranelift-codegen/src/isa/x64/lower/isle.rs b/cranelift-codegen/src/isa/x64/lower/isle.rs
+--- a/cranelift-codegen/src/isa/x64/lower/isle.rs	2026-12-01 01:37:39.748642480 +0000
++++ b/cranelift-codegen/src/isa/x64/lower/isle.rs	2026-12-01 01:37:39.767642453 +0000
 @@ -1035,6 +1035,24 @@
          SyntheticAmode::ConstantOffset(mask_table)
      }
@@ -645,9 +592,9 @@ diff -ruN a/src/isa/x64/lower/isle.rs b/src/isa/x64/lower/isle.rs
      fn ushr_i8x16_mask_for_const(&mut self, amt: u32) -> SyntheticAmode {
          // When the shift amount is known, we can statically (i.e. at compile
          // time) determine the mask to use and only emit that.
-diff -ruN a/src/isa/x64/lower.isle b/src/isa/x64/lower.isle
---- a/src/isa/x64/lower.isle	2026-12-01 01:20:51.694084225 +0000
-+++ b/src/isa/x64/lower.isle	2026-12-01 01:20:51.715084195 +0000
+diff -ruN a/cranelift-codegen/src/isa/x64/lower.isle b/cranelift-codegen/src/isa/x64/lower.isle
+--- a/cranelift-codegen/src/isa/x64/lower.isle	2026-12-01 01:37:39.748642480 +0000
++++ b/cranelift-codegen/src/isa/x64/lower.isle	2026-12-01 01:37:39.768642451 +0000
 @@ -94,6 +94,13 @@
  (rule iadd_base_case_32_or_64_lea -5 (lower (iadd (ty_32_or_64 ty) x y))
        (x64_lea ty (to_amode_add (mem_flags_trusted_data) x y (zero_offset))))
@@ -662,9 +609,9 @@ diff -ruN a/src/isa/x64/lower.isle b/src/isa/x64/lower.isle
  ;; APX: when the `has_apx` feature is enabled, use the NDD (new-data-
  ;; destination) form of `add` for 64-bit adds. Unlike the legacy two-operand
  ;; `add`, the NDD form writes its result to a fresh register encoded in the
-diff -ruN a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2026-12-01 01:20:51.697084221 +0000
-+++ b/src/lib.rs	2026-12-01 01:20:51.703084212 +0000
+diff -ruN a/cranelift-codegen/src/lib.rs b/cranelift-codegen/src/lib.rs
+--- a/cranelift-codegen/src/lib.rs	2026-12-01 01:37:39.748642480 +0000
++++ b/cranelift-codegen/src/lib.rs	2026-12-01 01:37:39.758642466 +0000
 @@ -88,6 +88,8 @@
  mod egraph;
  mod inst_predicates;
@@ -674,13 +621,13 @@ diff -ruN a/src/lib.rs b/src/lib.rs
  mod nan_canonicalization;
  mod opts;
  mod ranges;
-diff -ruN a/src/licm.rs b/src/licm.rs
---- a/src/licm.rs	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/licm.rs	2026-12-01 01:20:51.720084188 +0000
+diff -ruN a/cranelift-codegen/src/licm.rs b/cranelift-codegen/src/licm.rs
+--- a/cranelift-codegen/src/licm.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/cranelift-codegen/src/licm.rs	2026-12-01 01:37:39.776642440 +0000
 @@ -0,0 +1,1527 @@
 +//! Loop-invariant code motion (LICM).
 +//!
-+//! Rakit has no LICM pass. The egraph only hoists *pure expression* nodes,
++//! Cranelift has no LICM pass. The egraph only hoists *pure expression* nodes,
 +//! and it deliberately leaves loads in place, so a scalar loop that reloads an
 +//! invariant value on every iteration (a coefficient, a bound, a base pointer)
 +//! stays slow. This pass hoists instructions out of a loop into its preheader.
@@ -713,7 +660,7 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +
 +/// Whether the pass is enabled at runtime.
 +///
-+/// This crate cannot see rakit's `tunables` module, so the switch is read
++/// This crate cannot see cranelift's `tunables` module, so the switch is read
 +/// here instead. It is cached because the pass runs once per function.
 +pub fn enabled() -> bool {
 +    #[cfg(feature = "std")]
@@ -1063,7 +1010,7 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +                    .memflags()
 +                    .map(|f| func.dfg.mem_flags[f])
 +                    .unwrap_or_else(crate::ir::MemFlagsData::trusted);
-+                // A trapping load is not safe to speculate; rakit also uses a
++                // A trapping load is not safe to speculate; cranelift also uses a
 +                // trapping load for `volatile_load`, which must not move.
 +                if !flags.notrap() {
 +                    continue;
@@ -1185,7 +1132,7 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +        InstructionData::Load { arg, .. } | InstructionData::LoadNoOffset { arg, .. } => *arg,
 +        // `store` operand order is `x` (value) then `p` (address); the address
 +        // is `args[1]` (see `formats.store` / `store_no_offset` in
-+        // `rakit-codegen-meta/src/shared/instructions.rs`). `args[0]` is the
++        // `cranelift-codegen-meta/src/shared/instructions.rs`). `args[0]` is the
 +        // stored value, which is not the address.
 +        InstructionData::Store { args, .. } | InstructionData::StoreNoOffset { args, .. } => {
 +            args[1]
@@ -1224,7 +1171,7 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +/// hoisted.
 +///
 +/// Addresses are followed through address arithmetic and through block
-+/// parameters (rakit threads stack addresses through phis constantly); a
++/// parameters (cranelift threads stack addresses through phis constantly); a
 +/// branch argument is not an escape by itself, only where the value ends up.
 +fn address_info(func: &Function) -> AddressInfo {
 +    type Slots = alloc::collections::BTreeSet<crate::ir::StackSlot>;
@@ -1460,18 +1407,18 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +    use crate::ir::types::{I32, I64};
 +    use crate::ir::{InstBuilder, ValueDef};
 +
-+    /// The fixtures must be valid RAKIT IR: the pass may assume its input satisfies
++    /// The fixtures must be valid CLIF IR: the pass may assume its input satisfies
 +    /// the same invariants the compiler's own verifier enforces, so a fixture
 +    /// the verifier would reject proves nothing.
 +    fn verify(func: &Function) {
 +        let flags = crate::settings::Flags::new(crate::settings::builder());
 +        if let Err(errors) = crate::verifier::verify_function(func, &flags) {
-+            panic!("fixture is not valid RAKIT IR:\n{}", errors);
++            panic!("fixture is not valid CLIF IR:\n{}", errors);
 +        }
 +    }
 +
 +    /// True when every value operand is defined in a block that dominates its
-+    /// use: the SSA invariant the RAKIT register allocator relies on.
++    /// use: the SSA invariant the CLIF register allocator relies on.
 +    fn ssa_dominates(func: &Function) -> bool {
 +        let cfg = ControlFlowGraph::with_function(func);
 +        let domtree = DominatorTree::with_function(func, &cfg);
@@ -1633,7 +1580,7 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +
 +    /// A load from a stack slot whose address never leaves the loop is
 +    /// invariant even when the loop contains an opaque store: no store can name
-+    /// that slot. `notrap`-only flags are deliberate -- rakit emits
++    /// that slot. `notrap`-only flags are deliberate -- cranelift emits
 +    /// `load.i64 notrap` for these, without `readonly`/`can_move`.
 +    #[test]
 +    fn licm_hoists_a_private_slot_load_past_an_opaque_store() {
@@ -2205,9 +2152,9 @@ diff -ruN a/src/licm.rs b/src/licm.rs
 +        );
 +    }
 +}
-diff -ruN a/src/machinst/abi.rs b/src/machinst/abi.rs
---- a/src/machinst/abi.rs	2026-12-01 01:20:51.695084224 +0000
-+++ b/src/machinst/abi.rs	2026-12-01 01:20:51.721084187 +0000
+diff -ruN a/cranelift-codegen/src/machinst/abi.rs b/cranelift-codegen/src/machinst/abi.rs
+--- a/cranelift-codegen/src/machinst/abi.rs	2026-12-01 01:37:39.749642479 +0000
++++ b/cranelift-codegen/src/machinst/abi.rs	2026-12-01 01:37:39.772642445 +0000
 @@ -1126,6 +1126,13 @@
          (ints, floats)
      }
@@ -2222,9 +2169,9 @@ diff -ruN a/src/machinst/abi.rs b/src/machinst/abi.rs
      /// The size of FP to SP while the frame is active (not during prologue
      /// setup or epilogue tear down).
      pub fn active_size(&self) -> u32 {
-diff -ruN a/src/machinst/compile.rs b/src/machinst/compile.rs
---- a/src/machinst/compile.rs	2026-12-01 01:20:51.695084224 +0000
-+++ b/src/machinst/compile.rs	2026-12-01 01:20:51.722084185 +0000
+diff -ruN a/cranelift-codegen/src/machinst/compile.rs b/cranelift-codegen/src/machinst/compile.rs
+--- a/cranelift-codegen/src/machinst/compile.rs	2026-12-01 01:37:39.749642479 +0000
++++ b/cranelift-codegen/src/machinst/compile.rs	2026-12-01 01:37:39.772642445 +0000
 @@ -63,7 +63,7 @@
              RegallocAlgorithm::SinglePass => Algorithm::Fastalloc,
          };
@@ -2258,9 +2205,9 @@ diff -ruN a/src/machinst/compile.rs b/src/machinst/compile.rs
      }
  
      // Run the regalloc checker, if requested.
-diff -ruN a/src/machinst/mod.rs b/src/machinst/mod.rs
---- a/src/machinst/mod.rs	2026-12-01 01:20:51.695084224 +0000
-+++ b/src/machinst/mod.rs	2026-12-01 01:20:51.722084185 +0000
+diff -ruN a/cranelift-codegen/src/machinst/mod.rs b/cranelift-codegen/src/machinst/mod.rs
+--- a/cranelift-codegen/src/machinst/mod.rs	2026-12-01 01:37:39.750642477 +0000
++++ b/cranelift-codegen/src/machinst/mod.rs	2026-12-01 01:37:39.772642445 +0000
 @@ -108,6 +108,16 @@
  }
  
@@ -2278,9 +2225,9 @@ diff -ruN a/src/machinst/mod.rs b/src/machinst/mod.rs
      /// Create a new empty set of flags.
      pub const fn new() -> Self {
          Self { bits: 0 }.with_trap_code(Some(TrapCode::HEAP_OUT_OF_BOUNDS))
-diff -ruN a/src/timing.rs b/src/timing.rs
---- a/src/timing.rs	2026-12-01 01:20:51.681084244 +0000
-+++ b/src/timing.rs	2026-12-01 01:20:51.719084189 +0000
+diff -ruN a/cranelift-codegen/src/timing.rs b/cranelift-codegen/src/timing.rs
+--- a/cranelift-codegen/src/timing.rs	2026-12-01 01:37:39.753642473 +0000
++++ b/cranelift-codegen/src/timing.rs	2026-12-01 01:37:39.770642448 +0000
 @@ -29,6 +29,10 @@
          /// The amount of profiled passes.
          pub const NUM_PASSES: usize = Pass::None as usize;
@@ -2292,14 +2239,14 @@ diff -ruN a/src/timing.rs b/src/timing.rs
          const DESCRIPTIONS: [&str; NUM_PASSES] = [ $($desc),+ ];
  
          $(
-diff -ruN a/src/vectorize.rs b/src/vectorize.rs
---- a/src/vectorize.rs	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/vectorize.rs	2026-12-01 01:20:51.728084177 +0000
+diff -ruN a/cranelift-codegen/src/vectorize.rs b/cranelift-codegen/src/vectorize.rs
+--- a/cranelift-codegen/src/vectorize.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/cranelift-codegen/src/vectorize.rs	2026-12-01 01:37:39.776642440 +0000
 @@ -0,0 +1,2050 @@
 +//! Vectorize one canonical map loop to a 4-lane `I32X4` body.
 +//!
 +//! This runs **after the egraph** (see `context.rs`), where the loop is in SSA
-+//! form with a block-parameter induction. The earlier `rakit-opt` pipeline runs
++//! form with a block-parameter induction. The earlier `cranelift-opt` pipeline runs
 +//! before the egraph, where the induction is still a stack slot, so this must
 +//! live in the backend.
 +//!
@@ -2367,7 +2314,7 @@ diff -ruN a/src/vectorize.rs b/src/vectorize.rs
 +    };
 +}
 +
-+/// Whether to run the RAKIT verifier after vectorizing (`RAKIT_VEC_VERIFY`).
++/// Whether to run the CLIF verifier after vectorizing (`RAKIT_VEC_VERIFY`).
 +pub fn verify_enabled() -> bool {
 +    #[cfg(feature = "std")]
 +    {
@@ -2513,7 +2460,7 @@ diff -ruN a/src/vectorize.rs b/src/vectorize.rs
 +    n: Bound,
 +    lens: Vec<Value>,
 +    /// Header parameters beyond the induction variable. They are loop-invariant
-+    /// (rakit threads live locals through block parameters), the body may read
++    /// (cranelift threads live locals through block parameters), the body may read
 +    /// them, and every edge back to the header must pass them unchanged.
 +    extra: Vec<Value>,
 +    base_a: Value,

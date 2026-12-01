@@ -17,8 +17,8 @@ mod llvm_aarch64;
 mod llvm_x86;
 mod simd;
 
-use rakit_codegen::ir::immediates::Offset32;
-use rakit_codegen::ir::{
+use cranelift_codegen::ir::immediates::Offset32;
+use cranelift_codegen::ir::{
     AtomicRmwOp, BlockArg, ExceptionTableData, ExceptionTableItem, ExceptionTag,
 };
 use rustc_middle::ty;

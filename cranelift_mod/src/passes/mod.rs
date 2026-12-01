@@ -16,7 +16,7 @@ pub mod unroll;
 use crate::pass::{Pass, PassCtx};
 use crate::passtime;
 
-use rakit_codegen::ir::{self, Opcode};
+use cranelift_codegen::ir::{self, Opcode};
 
 /// Cheap necessary-condition prefilter: does any instruction use `want`? An
 /// opcode-only walk is far cheaper than the per-pass setup (use-count maps,

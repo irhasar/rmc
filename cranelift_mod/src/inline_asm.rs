@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use rakit_codegen::isa::CallConv;
+use cranelift_codegen::isa::CallConv;
 use rustc_abi::CanonAbi;
 use rustc_ast::ast::{InlineAsmOptions, InlineAsmTemplatePiece};
 use rustc_attr_ir::lang_items::LangItem;

@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rakit_codegen::ir::{self, Block, Inst, Value};
+use cranelift_codegen::ir::{self, Block, Inst, Value};
 
 /// Successors of `b` when its terminator is a plain `jump`/`brif`.
 fn successors(func: &ir::Function, b: Block) -> Option<Vec<Block>> {

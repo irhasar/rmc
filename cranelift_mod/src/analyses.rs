@@ -5,10 +5,10 @@
 //! the same analysis twice. The manager now keeps one copy per function and
 //! invalidates it whenever a pass has rewritten the function.
 
-use rakit_codegen::dominator_tree::DominatorTree;
-use rakit_codegen::flowgraph::ControlFlowGraph;
-use rakit_codegen::ir::Function;
-use rakit_codegen::loop_analysis::LoopAnalysis;
+use cranelift_codegen::dominator_tree::DominatorTree;
+use cranelift_codegen::flowgraph::ControlFlowGraph;
+use cranelift_codegen::ir::Function;
+use cranelift_codegen::loop_analysis::LoopAnalysis;
 
 #[derive(Default)]
 pub struct Analyses {

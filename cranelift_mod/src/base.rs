@@ -1,9 +1,9 @@
 //! Codegen of a single function
 
-use rakit_codegen::CodegenError;
-use rakit_codegen::ir::UserFuncName;
-use rakit_frontend::{FunctionBuilder, FunctionBuilderContext};
-use rakit_module::ModuleError;
+use cranelift_codegen::CodegenError;
+use cranelift_codegen::ir::UserFuncName;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_module::ModuleError;
 use rustc_ast::InlineAsmOptions;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_codegen_ssa::base::is_call_from_compiler_builtins_to_upstream_monomorphization;
@@ -209,7 +209,7 @@ pub(crate) fn compile_fn(
         let rakit = crate::pretty_rakit::format_rakit_ir_header(isa, symbol_name);
         crate::PrintOnPanic(move || {
             let mut rakit = rakit.clone();
-            rakit_codegen::write::decorate_function(
+            cranelift_codegen::write::decorate_function(
                 &mut &rakit_comments_clone,
                 &mut rakit,
                 &func_clone,
@@ -257,7 +257,7 @@ pub(crate) fn compile_fn(
             }
             Err(ModuleError::Compilation(CodegenError::Verifier(err))) => {
                 dcx.err(format!("{err:?}"));
-                let pretty_error = rakit_codegen::print_errors::pretty_verifier_error(
+                let pretty_error = cranelift_codegen::print_errors::pretty_verifier_error(
                     &context.func,
                     Some(Box::new(&rakit_comments)),
                     err,
@@ -267,7 +267,7 @@ pub(crate) fn compile_fn(
             }
             Err(err) => {
                 let mut rakit = format_rakit_ir_header(module.isa(), &codegened_func.symbol_name);
-                rakit_codegen::write::decorate_function(
+                cranelift_codegen::write::decorate_function(
                     &mut &rakit_comments,
                     &mut rakit,
                     &context.func,
@@ -321,12 +321,12 @@ fn verify_func(tcx: TyCtxt<'_>, writer: &crate::pretty_rakit::CommentWriter, fun
     }
 
     tcx.prof.generic_activity("verify rakit ir").run(|| {
-        let flags = rakit_codegen::settings::Flags::new(rakit_codegen::settings::builder());
-        match rakit_codegen::verify_function(func, &flags) {
+        let flags = cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
+        match cranelift_codegen::verify_function(func, &flags) {
             Ok(_) => {}
             Err(err) => {
                 tcx.dcx().err(format!("{:?}", err));
-                let pretty_error = rakit_codegen::print_errors::pretty_verifier_error(
+                let pretty_error = cranelift_codegen::print_errors::pretty_verifier_error(
                     func,
                     Some(Box::new(writer)),
                     err,
@@ -583,7 +583,7 @@ fn codegen_fn_body(fx: &mut FunctionCx<'_, '_, '_>, start_block: Block) {
                             fx.bcx.ins().jump(otherwise_block, &[]);
                         }
                     } else {
-                        let mut switch = ::rakit_frontend::Switch::new();
+                        let mut switch = ::cranelift_frontend::Switch::new();
                         for (value, block) in targets.iter() {
                             let block = fx.get_block(block);
                             switch.set_entry(value, block);

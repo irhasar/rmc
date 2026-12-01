@@ -24,10 +24,10 @@
 
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::condcodes::IntCC;
-use rakit_codegen::ir::immediates::Imm64;
-use rakit_codegen::ir::{self, Block, Inst, InstBuilder, Opcode, Value};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::immediates::Imm64;
+use cranelift_codegen::ir::{self, Block, Inst, InstBuilder, Opcode, Value};
 
 /// Number of loop iterations folded into one guarded step.
 pub const UNROLL_FACTOR: u64 = 128;
@@ -123,16 +123,16 @@ fn merge_blocks(func: &mut ir::Function) {
     // every natural loop stays outside one. A param join inside a loop is never
     // merged, because that destroys the multi-block chain the reduction matcher
     // needs.
-    let mut loops = rakit_codegen::loop_analysis::LoopAnalysis::new();
+    let mut loops = cranelift_codegen::loop_analysis::LoopAnalysis::new();
     {
-        let cfg0 = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
-        let mut dom = rakit_codegen::dominator_tree::DominatorTree::new();
+        let cfg0 = cranelift_codegen::flowgraph::ControlFlowGraph::with_function(func);
+        let mut dom = cranelift_codegen::dominator_tree::DominatorTree::new();
         dom.compute(func, &cfg0);
         loops.compute(func, &cfg0, &dom);
     }
     loop {
         let mut merged = false;
-        let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
+        let cfg = cranelift_codegen::flowgraph::ControlFlowGraph::with_function(func);
         for block in func.layout.blocks().collect::<Vec<_>>() {
             if Some(block) == func.layout.entry_block() {
                 continue;
@@ -620,7 +620,7 @@ fn local_bound(func: &ir::Function, x: Value) -> Option<u64> {
 /// the taken edge dominating the block, return `C` (an upper bound on `x` there).
 fn upper_bound(
     func: &ir::Function,
-    dom: &rakit_codegen::dominator_tree::DominatorTree,
+    dom: &cranelift_codegen::dominator_tree::DominatorTree,
     inst: Inst,
     x: Value,
 ) -> Option<u64> {
@@ -721,7 +721,7 @@ fn analyze(func: &ir::Function) -> Vec<Plan> {
     let layout = &func.layout;
     let dbg = crate::tunables::unroll_debug();
     // Built once: the predecessor query below runs for every candidate block.
-    let cfg = rakit_codegen::flowgraph::ControlFlowGraph::with_function(func);
+    let cfg = cranelift_codegen::flowgraph::ControlFlowGraph::with_function(func);
 
     for body in layout.blocks() {
         let Some(term) = layout.last_inst(body) else { continue };

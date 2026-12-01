@@ -1,4 +1,4 @@
-use rakit_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_middle::ty::{AssocTag, GenericArg, Unnormalized};
 use rustc_session::config::EntryFnType;

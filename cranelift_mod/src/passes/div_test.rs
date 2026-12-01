@@ -31,10 +31,10 @@
 
 use std::collections::HashMap as FxHashMap;
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::condcodes::IntCC;
-use rakit_codegen::ir::immediates::Imm64;
-use rakit_codegen::ir::{self, Inst, InstBuilder, Opcode, Value, types};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::immediates::Imm64;
+use cranelift_codegen::ir::{self, Inst, InstBuilder, Opcode, Value, types};
 
 /// How the remainder's zero-ness is consumed.
 enum UseSite {

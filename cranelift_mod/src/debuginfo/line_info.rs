@@ -3,8 +3,8 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
-use rakit_codegen::MachSrcLoc;
-use rakit_codegen::binemit::CodeOffset;
+use cranelift_codegen::MachSrcLoc;
+use cranelift_codegen::binemit::CodeOffset;
 use gimli::write::{FileId, FileInfo, LineProgram, LineString, LineStringTable};
 use rustc_span::{
     FileName, Pos, RemapPathScopeComponents, SourceFile, SourceFileAndLine,

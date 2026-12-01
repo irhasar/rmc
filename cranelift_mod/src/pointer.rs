@@ -1,7 +1,7 @@
 //! Defines [`Pointer`] which is used to improve the quality of the generated rakit ir for pointer
 //! operations.
 
-use rakit_codegen::ir::immediates::Offset32;
+use cranelift_codegen::ir::immediates::Offset32;
 use rustc_abi::Align;
 
 use crate::prelude::*;

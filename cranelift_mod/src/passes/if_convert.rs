@@ -24,8 +24,8 @@
 
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 
-use rakit_codegen::cursor::{Cursor, FuncCursor};
-use rakit_codegen::ir::{self, Block, Inst, InstBuilder, InstructionData, Opcode, Value};
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::{self, Block, Inst, InstBuilder, InstructionData, Opcode, Value};
 
 /// Cap on the number of instructions an arm may contain. Short arms are the
 /// ones that pay off as a `cmove`; a long arm would rather keep its branch.
@@ -112,7 +112,7 @@ struct Arm {
 /// `jump` passes exactly one value to `join`.
 fn analyze_arm(
     func: &ir::Function,
-    cfg: &rakit_codegen::flowgraph::ControlFlowGraph,
+    cfg: &cranelift_codegen::flowgraph::ControlFlowGraph,
     arm: Block,
     join: Block,
 ) -> Option<Arm> {
