@@ -6798,3 +6798,30 @@ not two independent bugs, and it is the only remaining route to p2.
 `RAKIT_SF_DEBUG` shows the pass does run (189 functions) and does forward
 elsewhere (xblk counts > 0), so it is the escape/privacy gate, not the pass
 being absent.
+
+## Session (2026-11-30) — `cranelift_mod/`: one crate, vendor as patches
+Created `cranelift_mod/` at the repo root: the same compiler, restructured.
+- **`rakit-opt/` is gone.** Its modules now live directly in `src/`
+  (`src/pass.rs`, `src/passes/`, `src/analyses.rs`, `src/passtime.rs`,
+  `src/tunables.rs`), declared and re-exported from `src/lib.rs`. Because they
+  sit at the crate root, the passes' internal `crate::tunables` /
+  `crate::passes` paths resolve unchanged; only the `rakit_opt::X` use sites in
+  `src/` needed `crate::X`. `Cargo.toml` lost the `rakit-opt` dependency.
+  Watch out: `src/lib.rs` had `pub(crate) use rakit_opt::{passtime, tunables};`
+  which becomes a self-import and must be deleted, not rewritten.
+- **`vendor/` is pristine upstream and every modification is a patch.**
+  Only two crates were ever substantively modified: `rakit-codegen`
+  (17 changed files + 2 new: `src/licm.rs`, `src/vectorize.rs`) and
+  `rakit-object` (`src/backend.rs`, `Cargo.toml`). Everything else differed
+  only by the `cranelift`→`rakit` / `CLIF`→`RAKIT` rename, which is why a
+  naive `diff` reports 125 changed files in codegen and a normalised diff
+  reports 18. Patches: `patches/vendor-0001-codegen-modifications.patch`,
+  `patches/vendor-0002-object-modifications.patch`; applied by
+  `patches/apply-vendor.sh` (idempotent: dry-run, then reverse-dry-run to
+  detect already-applied), which `y.sh` now runs before every build.
+  After a build `git status` shows vendor modified — that is the patch, not a
+  hand edit; `git checkout -- vendor/` restores the committed state.
+- **Verified**: `./y.sh build --sysroot rakit` succeeds; all 9 benchmark
+  programs print byte-identical output to the `rakit/` tree and `.text` is
+  identical in size (only `.debug_str` differs — the build path is longer).
+  See `cranelift_mod/PATCHES.md`.
