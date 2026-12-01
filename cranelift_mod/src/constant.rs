@@ -68,7 +68,7 @@ pub(crate) fn codegen_tls_ref<'tcx>(
             false,
         );
         let local_data_id = fx.module.declare_data_in_func(data_id, fx.bcx.func);
-        if fx.rakit_comments.enabled() {
+        if fx.clif_comments.enabled() {
             fx.add_comment(local_data_id, format!("tls {:?}", def_id));
         }
         fx.bcx.ins().tls_value(fx.pointer_type, local_data_id)
@@ -112,7 +112,7 @@ pub(crate) fn codegen_const_value<'tcx>(
         ConstValue::ZeroSized => unreachable!(), // we already handled ZST above
         ConstValue::Scalar(x) => match x {
             Scalar::Int(int) => {
-                if fx.rakit_type(layout.ty).is_some() {
+                if fx.clif_type(layout.ty).is_some() {
                     CValue::const_val(fx, layout, int)
                 } else {
                     let raw_val = int.size().truncate(int.to_bits(int.size()));
@@ -153,7 +153,7 @@ pub(crate) fn codegen_const_value<'tcx>(
                             );
                             let local_data_id =
                                 fx.module.declare_data_in_func(data_id, fx.bcx.func);
-                            if fx.rakit_comments.enabled() {
+                            if fx.clif_comments.enabled() {
                                 fx.add_comment(local_data_id, format!("{:?}", alloc_id));
                             }
                             fx.bcx.ins().symbol_value(fx.pointer_type, local_data_id)
@@ -192,7 +192,7 @@ pub(crate) fn codegen_const_value<'tcx>(
                             false,
                         );
                         let local_data_id = fx.module.declare_data_in_func(data_id, fx.bcx.func);
-                        if fx.rakit_comments.enabled() {
+                        if fx.clif_comments.enabled() {
                             fx.add_comment(local_data_id, format!("{:?}", def_id));
                         }
                         if fx
@@ -224,7 +224,7 @@ pub(crate) fn codegen_const_value<'tcx>(
             // Emit it as a `vconst` instead of an anonymous global + load: the
             // load is a real memory round-trip on the hot path, and the symbol
             // it references is a `GlobalValueData` that blocks inlining the
-            // surrounding `core::arch` helper (Rakit's inliner does not
+            // surrounding `core::arch` helper (Cranelift's inliner does not
             // remap symbol names). `vconst` folds to a single `xmm` load and
             // carries no global value.
             if let Some(val) = simd_const_vconst(fx, alloc_id, offset, layout) {
@@ -263,8 +263,8 @@ fn simd_const_vconst<'tcx>(
     let BackendRepr::SimdVector { element, count } = layout.backend_repr else {
         return None;
     };
-    let rakit_ty = scalar_to_rakit_type(fx.tcx, element).by(count.as_u32())?;
-    if !rakit_ty.is_vector() || rakit_ty.bytes() != 16 {
+    let clif_ty = scalar_to_clif_type(fx.tcx, element).by(count.as_u32())?;
+    if !clif_ty.is_vector() || clif_ty.bytes() != 16 {
         return None;
     }
     let GlobalAlloc::Memory(alloc) = fx.tcx.global_alloc(alloc_id) else {
@@ -281,7 +281,7 @@ fn simd_const_vconst<'tcx>(
     }
     let bytes = alloc.inspect_with_uninit_and_ptr_outside_interpreter(0..16);
     let constant = fx.bcx.func.dfg.constants.insert(ir::ConstantData::from(bytes));
-    Some(fx.bcx.ins().vconst(rakit_ty, constant))
+    Some(fx.bcx.ins().vconst(clif_ty, constant))
 }
 
 fn pointer_for_allocation<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, alloc_id: AllocId) -> Value {
@@ -290,7 +290,7 @@ fn pointer_for_allocation<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, alloc_id: All
         data_id_for_alloc_id(&mut fx.constants_cx, fx.module, alloc_id, alloc.inner().mutability);
 
     let local_data_id = fx.module.declare_data_in_func(data_id, fx.bcx.func);
-    if fx.rakit_comments.enabled() {
+    if fx.clif_comments.enabled() {
         fx.add_comment(local_data_id, format!("{:?}", alloc_id));
     }
     fx.bcx.ins().symbol_value(fx.pointer_type, local_data_id)

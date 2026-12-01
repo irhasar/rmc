@@ -37,9 +37,9 @@ pub(crate) fn codegen_set_discriminant<'tcx>(
                     fx.bcx.ins().iconcat(lsb, msb)
                 }
                 ty::Uint(_) | ty::Int(_) => {
-                    let rakit_ty = fx.rakit_type(ptr.layout().ty).unwrap();
+                    let clif_ty = fx.clif_type(ptr.layout().ty).unwrap();
                     let raw_val = ptr.layout().size.truncate(to);
-                    fx.bcx.ins().iconst(rakit_ty, raw_val as i64)
+                    fx.bcx.ins().iconst(clif_ty, raw_val as i64)
                 }
                 _ => unreachable!(),
             };
@@ -54,7 +54,7 @@ pub(crate) fn codegen_set_discriminant<'tcx>(
         } => {
             if variant_index != untagged_variant {
                 let niche = place.place_field(fx, tag_field);
-                let niche_type = fx.rakit_type(niche.layout().ty).unwrap();
+                let niche_type = fx.clif_type(niche.layout().ty).unwrap();
                 let niche_value = variant_index.as_u32() - niche_variants.start.as_u32();
                 let niche_value = (niche_value as u128).wrapping_add(niche_start);
                 let niche_value = match niche_type {
@@ -100,9 +100,9 @@ pub(crate) fn codegen_get_discriminant<'tcx>(
                     fx.bcx.ins().iconcat(lsb, msb)
                 }
                 ty::Uint(_) | ty::Int(_) => {
-                    let rakit_ty = fx.rakit_type(dest_layout.ty).unwrap();
+                    let clif_ty = fx.clif_type(dest_layout.ty).unwrap();
                     let raw_val = dest_layout.size.truncate(discr_val);
-                    fx.bcx.ins().iconst(rakit_ty, raw_val as i64)
+                    fx.bcx.ins().iconst(clif_ty, raw_val as i64)
                 }
                 _ => unreachable!(),
             };
@@ -115,7 +115,7 @@ pub(crate) fn codegen_get_discriminant<'tcx>(
         }
     };
 
-    let cast_to = fx.rakit_type(dest_layout.ty).unwrap();
+    let cast_to = fx.clif_type(dest_layout.ty).unwrap();
 
     // Read the tag/niche-encoded discriminant from memory.
     let tag = value.value_field(fx, tag_field);
@@ -128,7 +128,7 @@ pub(crate) fn codegen_get_discriminant<'tcx>(
                 Int(_, signed) => signed,
                 _ => false,
             };
-            let val = rakit_intcast(fx, tag, cast_to, signed);
+            let val = clif_intcast(fx, tag, cast_to, signed);
             let res = CValue::by_val(val, dest_layout);
             dest.write_cvalue(fx, res);
         }
@@ -177,7 +177,7 @@ pub(crate) fn codegen_get_discriminant<'tcx>(
                     ty => fx.bcx.ins().iconst(ty, niche_start as i64),
                 };
                 let relative_discr = fx.bcx.ins().isub(tag, niche_start);
-                let cast_tag = rakit_intcast(fx, relative_discr, cast_to, false);
+                let cast_tag = clif_intcast(fx, relative_discr, cast_to, false);
                 let is_niche = crate::common::codegen_icmp_imm(
                     fx,
                     IntCC::UnsignedLessThanOrEqual,

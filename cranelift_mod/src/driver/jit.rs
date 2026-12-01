@@ -47,7 +47,7 @@ pub(crate) fn run_jit(tcx: TyCtxt<'_>, target_cpu: String, jit_args: Vec<String>
 
     let output_filenames = tcx.output_filenames(());
     let crate_info = CrateInfo::new(tcx, target_cpu);
-    let should_write_ir = crate::pretty_rakit::should_write_ir(tcx.sess);
+    let should_write_ir = crate::pretty_clif::should_write_ir(tcx.sess);
     let (mut jit_module, mut debug_context) = create_jit_module(tcx, &crate_info);
     let mut cached_context = Context::new();
 
@@ -93,7 +93,7 @@ pub(crate) fn run_jit(tcx: TyCtxt<'_>, target_cpu: String, jit_args: Vec<String>
     let mut jit_module = jit_module.finalize_definitions();
 
     println!(
-        "Rustc codegen rakit will JIT run the executable, because -Cllvm-args=mode=jit was passed"
+        "Rustc codegen cranelift will JIT run the executable, because -Cllvm-args=mode=jit was passed"
     );
 
     let args = std::iter::once(&*tcx.crate_name(LOCAL_CRATE).as_str().to_string())
@@ -197,7 +197,7 @@ fn dep_symbol_lookup_fn(
             Linkage::Static => {
                 let name = crate_info.crate_name[&cnum];
                 let mut diag = sess.dcx().struct_err(format!("Can't load static lib {}", name));
-                diag.note("rustc_codegen_rakit can only load dylibs in JIT mode.");
+                diag.note("rustc_codegen_cranelift can only load dylibs in JIT mode.");
                 diag.emit();
             }
             Linkage::Dynamic => {

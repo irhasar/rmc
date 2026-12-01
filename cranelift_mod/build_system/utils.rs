@@ -107,7 +107,7 @@ impl CargoProject {
             .arg(self.target_dir(dirs))
             .arg("--locked")
             // bootstrap sets both RUSTC and RUSTC_WRAPPER to the same wrapper. RUSTC is already
-            // respected by the rustc-rakit wrapper, but RUSTC_WRAPPER will misinterpret rustc-rakit
+            // respected by the rustc-clif wrapper, but RUSTC_WRAPPER will misinterpret rustc-clif
             // as filename, so we need to unset it.
             .env_remove("RUSTC_WRAPPER");
 
@@ -126,7 +126,7 @@ impl CargoProject {
 
         cmd.env("RUSTC", &compiler.rustc);
         cmd.env("RUSTDOC", &compiler.rustdoc);
-        cmd.env("RAKIT_HOST_LLVM", "1");
+        cmd.env("CLIF_HOST_LLVM", "1");
         rustflags_to_cmd_env(&mut cmd, "RUSTFLAGS", &compiler.rustflags);
         rustflags_to_cmd_env(&mut cmd, "RUSTDOCFLAGS", &compiler.rustdocflags);
         if !compiler.runner.is_empty() {

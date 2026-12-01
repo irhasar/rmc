@@ -1,7 +1,7 @@
 //! Fold `x % C == 0` into a multiplication.
 //!
 //! `x % C` costs a hardware divide on x86-64 unless C is a power of two:
-//! Rakit strength-reduces `urem` by a constant into a multiply-shift
+//! Cranelift strength-reduces `urem` by a constant into a multiply-shift
 //! sequence that still has to materialise the whole remainder. When the only
 //! use of that remainder is a comparison against zero — the shape rustc emits
 //! for `x % C == 0`, `x % C != 0` and `match x % C { 0 => .. }` — the remainder
@@ -19,10 +19,10 @@
 //! of `C`. That is two instructions (`imul`, `cmp`) instead of the
 //! multiply-shift remainder, and it is what LLVM emits. Measured on the
 //! arithmetic benchmark, whose hot loop tests `acc % 7 == 0`, this is the whole
-//! gap between rakit and LLVM.
+//! gap between clif and LLVM.
 //!
 //! Even `C` is handled by peeling powers of two off first: divisibility by
-//! `C = 2^s * d` is divisibility by `2^s` (a mask, which Rakit already
+//! `C = 2^s * d` is divisibility by `2^s` (a mask, which Cranelift already
 //! folds) and by odd `d` (the multiply above).
 //!
 //! `srem` is deliberately not rewritten: truncating division rounds toward

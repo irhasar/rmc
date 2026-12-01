@@ -1,4 +1,4 @@
-//! Annotate the rakit ir with comments describing how arguments are passed into the current function
+//! Annotate the clif ir with comments describing how arguments are passed into the current function
 //! and where all locals are stored.
 
 use std::borrow::Cow;
@@ -8,7 +8,7 @@ use rustc_target::callconv::PassMode;
 use crate::prelude::*;
 
 pub(super) fn add_args_header_comment(fx: &mut FunctionCx<'_, '_, '_>) {
-    if fx.rakit_comments.enabled() {
+    if fx.clif_comments.enabled() {
         fx.add_global_comment(
             "kind  loc.idx   param    pass mode                            ty".to_string(),
         );
@@ -24,7 +24,7 @@ pub(super) fn add_arg_comment<'tcx>(
     arg_abi_mode: &PassMode,
     arg_layout: TyAndLayout<'tcx>,
 ) {
-    if !fx.rakit_comments.enabled() {
+    if !fx.clif_comments.enabled() {
         return;
     }
 
@@ -62,7 +62,7 @@ pub(super) fn add_arg_comment<'tcx>(
 }
 
 pub(super) fn add_locals_header_comment(fx: &mut FunctionCx<'_, '_, '_>) {
-    if fx.rakit_comments.enabled() {
+    if fx.clif_comments.enabled() {
         fx.add_global_comment(String::new());
         fx.add_global_comment(
             "kind  local ty                              size align (abi)".to_string(),
@@ -75,7 +75,7 @@ pub(super) fn add_local_place_comments<'tcx>(
     place: CPlace<'tcx>,
     local: Local,
 ) {
-    if !fx.rakit_comments.enabled() {
+    if !fx.clif_comments.enabled() {
         return;
     }
     let TyAndLayout { ty, layout } = place.layout();

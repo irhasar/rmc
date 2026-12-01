@@ -3,7 +3,7 @@ From: Cathal Mullan <contact@cathal.dev>
 Date: Sat, 13 Jun 2026 20:32:02 +0100
 Subject: [PATCH] Disable SVE
 
-Rakit doesn't support scalable vectors.
+Cranelift doesn't support scalable vectors.
 ---
  crates/core_arch/src/aarch64/mod.rs  | 8 ++++----
  crates/intrinsic-test/src/arm/mod.rs | 1 +

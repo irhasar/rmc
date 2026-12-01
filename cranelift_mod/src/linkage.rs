@@ -3,7 +3,7 @@ use rustc_middle::mono::{MonoItem, Visibility};
 
 use crate::prelude::*;
 
-pub(crate) fn get_rakit_linkage(
+pub(crate) fn get_clif_linkage(
     mono_item: MonoItem<'_>,
     linkage: RLinkage,
     visibility: Visibility,

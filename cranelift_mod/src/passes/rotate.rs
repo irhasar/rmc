@@ -1,6 +1,6 @@
 //! Loop rotation (bottom-tested loops).
 //!
-//! Rakit lowers a counted or guarded loop to a header that tests the condition
+//! Cranelift lowers a counted or guarded loop to a header that tests the condition
 //! at the top and a latch that jumps back to it:
 //!
 //! ```text
@@ -31,7 +31,7 @@
 //!
 //! By default only call-bound loops are rotated: that is where the saved branch
 //! competes with call overhead, and it leaves pure arithmetic loops to the
-//! unroller. `RAKIT_ROTATE_ALL=1` widens it to every matching loop.
+//! unroller. `CLIF_ROTATE_ALL=1` widens it to every matching loop.
 
 use std::collections::HashSet as FxHashSet;
 
@@ -154,7 +154,7 @@ fn const_of(func: &ir::Function, v: Value) -> Option<u64> {
 
 /// Whether the loop region reads a value the header defines non-constantly.
 ///
-/// Rakit's frontend lets a block read a dominating block's values, so the loop
+/// Cranelift's frontend lets a block read a dominating block's values, so the loop
 /// body often uses the header's block parameters directly instead of the body
 /// block's own parameters. After rotation the header runs only once, so any
 /// such use would keep the first iteration's value. Reject the loop when either

@@ -76,8 +76,8 @@ pub(crate) fn codegen_llvm_intrinsic_call<'tcx>(
                 .warn(format!("unsupported llvm intrinsic {}; replacing with trap", intrinsic));
             let msg = format!(
                 "{intrinsic} is not yet supported.\n\
-                 See https://github.com/rust-lang/rustc_codegen_rakit/issues/171\n\
-                 Please open an issue at https://github.com/rust-lang/rustc_codegen_rakit/issues"
+                 See https://github.com/rust-lang/rustc_codegen_cranelift/issues/171\n\
+                 Please open an issue at https://github.com/rust-lang/rustc_codegen_cranelift/issues"
             );
             crate::base::codegen_panic_nounwind(fx, &msg, span);
             return;

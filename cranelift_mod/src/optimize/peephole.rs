@@ -1,4 +1,4 @@
-//! Peephole optimizations that can be performed while creating rakit ir.
+//! Peephole optimizations that can be performed while creating clif ir.
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstructionData, Opcode, Value, ValueDef};

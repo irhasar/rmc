@@ -1,8 +1,8 @@
-//! A conservative function inliner operating on RAKIT.
+//! A conservative function inliner operating on CLIF.
 //!
-//! Rakit's [`cranelift_codegen::Context::inline`] provides the mechanics of
+//! Cranelift's [`cranelift_codegen::Context::inline`] provides the mechanics of
 //! inlining but deliberately leaves the heuristics and the callee bodies to the
-//! embedder. rakit emits one RAKIT function per mono item and, without this
+//! embedder. clif emits one CLIF function per mono item and, without this
 //! pass, never inlines calls, so even tiny helpers such as a three-`add` chain
 //! stay out of line. This module supplies the missing heuristic: a direct call
 //! is inlined when the callee body is available in the same codegen unit and is
@@ -15,7 +15,7 @@ use std::collections::HashMap as FxHashMap;
 use cranelift_codegen::inline::{Inline, InlineCommand};
 use cranelift_codegen::ir;
 
-/// Largest callee (in RAKIT instructions) we are willing to inline.
+/// Largest callee (in CLIF instructions) we are willing to inline.
 pub const MAX_CALLEE_INSTS: usize = 128;
 
 /// Largest *leaf* callee (no calls of its own) we are willing to inline.
@@ -45,12 +45,12 @@ const HOT_CALLS: usize = 1;
 /// Extra instruction budget a caller may spend only on hot callees.
 const HOT_BUDGET: usize = 1024;
 
-/// `RAKIT_NO_HOT_INLINE` disables the hot-callee budget (bisecting knob).
+/// `CLIF_NO_HOT_INLINE` disables the hot-callee budget (bisecting knob).
 fn hot_calls() -> usize {
     use std::sync::OnceLock;
     static V: OnceLock<usize> = OnceLock::new();
     *V.get_or_init(|| {
-        if std::env::var_os("RAKIT_NO_HOT_INLINE").is_some() { usize::MAX } else { HOT_CALLS }
+        if std::env::var_os("CLIF_NO_HOT_INLINE").is_some() { usize::MAX } else { HOT_CALLS }
     })
 }
 
@@ -62,7 +62,7 @@ pub const MAX_CALLEE_USES: usize = 5;
 
 /// Trivial leaves are exempt from [`MAX_CALLEE_USES`].
 ///
-/// A `#[inline]` one-liner such as `<f32 as Mul>::mul` is emitted by rakit as
+/// A `#[inline]` one-liner such as `<f32 as Mul>::mul` is emitted by clif as
 /// an out-of-line function, and a hot loop may call it dozens of times. Capping
 /// those at three uses leaves the rest as real calls, which costs far more than
 /// the few instructions the inline adds: on a blur kernel it was the difference
@@ -70,12 +70,12 @@ pub const MAX_CALLEE_USES: usize = 5;
 /// `leaf_budget`, so the exemption cannot blow up code size.
 ///
 /// The cap is 16 rather than 8 because the iterator adapter bodies a
-/// bounds-checked loop lowers to (`__iterator_get_unchecked`) are 12-13 RAKIT
+/// bounds-checked loop lowers to (`__iterator_get_unchecked`) are 12-13 CLIF
 /// instructions, just above the smaller value; inlining them removed the last
 /// calls from the hot blur loops and was worth another 16%.
 pub const TRIVIAL_LEAF_INSTS: usize = 16;
 
-/// `RAKIT_INLINE_TRIVIAL_MAX` overrides [`TRIVIAL_LEAF_INSTS`]; used to bisect.
+/// `CLIF_INLINE_TRIVIAL_MAX` overrides [`TRIVIAL_LEAF_INSTS`]; used to bisect.
 pub fn trivial_leaf_insts() -> usize {
     crate::tunables::inline_trivial_max_insts()
 }
@@ -83,17 +83,17 @@ pub fn trivial_leaf_insts() -> usize {
 /// Default growth budget, as a percentage of the caller's instruction count.
 pub const GROWTH_PCT: usize = 150;
 
-/// `RAKIT_INLINE_USES` overrides [`MAX_CALLEE_USES`] (0 disables inlining); used for bisecting.
+/// `CLIF_INLINE_USES` overrides [`MAX_CALLEE_USES`] (0 disables inlining); used for bisecting.
 fn max_callee_uses() -> usize {
     crate::tunables::inline_max_uses()
 }
 
-/// `RAKIT_INLINE_MAX` overrides [`MAX_CALLEE_INSTS`] (0 disables inlining); used for bisecting.
+/// `CLIF_INLINE_MAX` overrides [`MAX_CALLEE_INSTS`] (0 disables inlining); used for bisecting.
 pub fn max_callee_insts() -> usize {
     crate::tunables::inline_max_insts()
 }
 
-/// `RAKIT_INLINE_LEAF_MAX` overrides [`MAX_LEAF_INSTS`].
+/// `CLIF_INLINE_LEAF_MAX` overrides [`MAX_LEAF_INSTS`].
 pub fn max_leaf_insts() -> usize {
     crate::tunables::inline_leaf_max_insts()
 }
@@ -182,7 +182,7 @@ impl CguBodies {
 impl<'a> CguInliner<'a> {
     pub fn new(bodies: &'a CguBodies, self_id: u32, caller: &ir::Function) -> Self {
         let caller_insts = caller.dfg.num_insts();
-        // `RAKIT_INLINE_MAX=0` keeps its documented meaning: inlining is off,
+        // `CLIF_INLINE_MAX=0` keeps its documented meaning: inlining is off,
         // including the leaf tier, so the knob can still bisect it away.
         let (max_insts, max_leaf_insts) =
             if max_callee_insts() == 0 { (0, 0) } else { (max_callee_insts(), max_leaf_insts()) };
@@ -190,7 +190,7 @@ impl<'a> CguInliner<'a> {
             bodies,
             self_id,
             inlined: FxHashMap::default(),
-            // Inlining a callee costs Rakit time proportional to the code it
+            // Inlining a callee costs Cranelift time proportional to the code it
             // adds, on *every* later pass. Bound the growth to a fraction of the
             // caller so a large function cannot balloon: the runtime win comes
             // from small helpers in hot code, not from doubling big bodies.
@@ -211,7 +211,7 @@ impl<'a> CguInliner<'a> {
     }
 }
 
-/// How many RAKIT instructions the inliner may add to a caller of `caller_insts`
+/// How many CLIF instructions the inliner may add to a caller of `caller_insts`
 /// instructions. Never below [`MIN_GROWTH`] so tiny wrappers can still absorb
 /// their callees, never above [`INLINE_BUDGET`] so compile time stays bounded.
 fn inline_budget(caller_insts: usize) -> usize {

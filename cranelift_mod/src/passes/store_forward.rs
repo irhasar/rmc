@@ -1,8 +1,8 @@
-//! Stack store-to-load forwarding on RAKIT.
+//! Stack store-to-load forwarding on CLIF.
 //!
-//! rakit materialises aggregates (`Option<u64>`, tuples, `Vec` headers, …) by
+//! clif materialises aggregates (`Option<u64>`, tuples, `Vec` headers, …) by
 //! writing them into an explicit stack slot and reading them back with a load.
-//! Rakit's egraph only value-numbers loads that are `readonly`, `notrap` and
+//! Cranelift's egraph only value-numbers loads that are `readonly`, `notrap` and
 //! `can_move`, and a store to an explicit slot is not `readonly`, so a
 //! `store`/`load` round-trip of the same address survives all the way into the
 //! machine code. Inside a loop that puts the load on the carried dependency
@@ -426,7 +426,7 @@ fn access_size(func: &ir::Function, inst: Inst) -> Option<u32> {
 /// `(slot, byte offset)` when `value` is a constant expression over
 /// `stack_addr`: `stack_addr`, `iadd` and `imul` of constants.
 ///
-/// rakit indexes aggregate fields as `iadd(stack_addr, imul(iconst, iconst))`, so
+/// clif indexes aggregate fields as `iadd(stack_addr, imul(iconst, iconst))`, so
 /// without folding the chain each field access gets its own pointer base and no
 /// store matches the load that reads it back: the aggregate shape stays
 /// unforwarded. Exact constants only — a bound cannot say two accesses hit the
@@ -778,14 +778,14 @@ fn block_events(func: &ir::Function, block: Block) -> Vec<SfEvent> {
 /// tested in another kept a store/load round trip on the carried dependency chain
 /// as a result: on the image pipeline that cost 5% of runtime.
 ///
-/// The cap is now high enough to cover every function rakit emits for the
+/// The cap is now high enough to cover every function clif emits for the
 /// benchmarks (the largest is ~6.4k instructions, ~3 ms of dataflow) while still
 /// bounding a pathological input.
 fn cbe_within_budget(func: &ir::Function) -> bool {
     func.dfg.num_insts() <= crate::tunables::store_forward_cbe_max()
 }
 
-/// Largest function (in RAKIT instructions) the cross-block dataflow runs on.
+/// Largest function (in CLIF instructions) the cross-block dataflow runs on.
 pub const CBE_MAX_INSTS: usize = 16_384;
 
 /// Record the fact that `inst` stores its data operand to `avail`, invalidating
@@ -1118,7 +1118,7 @@ fn cross_block_entry(
         acc
     };
 
-    // One reverse-postorder sweep. For a reducible CFG — everything rakit
+    // One reverse-postorder sweep. For a reducible CFG — everything clif
     // emits — a block's predecessors other than back edges are visited before
     // it, so a single pass reaches the same facts as a fixed point. A back edge
     // is not yet available, so it contributes no facts: the result is a
@@ -1263,7 +1263,7 @@ fn drop_dead_stores(
 
     let mut dead: Vec<Inst> = Vec::new();
     for block in func.layout.blocks() {
-        // Rakit has no volatile bit: `volatile_store` lowers to `fence` plus
+        // Cranelift has no volatile bit: `volatile_store` lowers to `fence` plus
         // ordinary stores, so after a fence a store may be an observable write
         // and must survive even with no reader.
         let mut saw_fence = false;

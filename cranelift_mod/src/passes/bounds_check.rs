@@ -3,7 +3,7 @@
 //! `for i in 0..n { a[i] * b[i] }` carries one `i < a.len()` check per indexed
 //! access, and rustc emits a separate check for every mention of `a[i]`, so the
 //! loop pays four branches, four live length values and the register shuffling
-//! they force. LLVM removes them; rakit kept them.
+//! they force. LLVM removes them; clif kept them.
 //!
 //! The loop bound is the key: the body only runs for `i < n`, so a check
 //! `i < len` can only fail when `len < n`. Clamping the bound to
@@ -173,7 +173,7 @@ fn make_jump(func: &mut ir::Function, inst: Inst, target: Block) {
 }
 
 fn dbg(h: Block, why: &str) {
-    if std::env::var_os("RAKIT_BCE_DEBUG").is_some() {
+    if std::env::var_os("CLIF_BCE_DEBUG").is_some() {
         eprintln!("[bce] {:?}: {why}", h);
     }
 }
@@ -196,7 +196,7 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
         return false;
     };
     let ir::InstructionData::Brif { arg, blocks, .. } = func.dfg.insts[hterm] else {
-        if std::env::var_os("RAKIT_BCE_DEBUG").is_some() {
+        if std::env::var_os("CLIF_BCE_DEBUG").is_some() {
             eprintln!("[bce] {:?}: terminator is {:?}", h, func.dfg.insts[hterm].opcode());
         }
         return false;
@@ -423,7 +423,7 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
     if checks.is_empty() {
         return false;
     }
-    if std::env::var_os("RAKIT_BCE_DEBUG").is_some() {
+    if std::env::var_os("CLIF_BCE_DEBUG").is_some() {
         eprintln!("[bce] {:?}: {} checks, region {} blocks", h, checks.len(), region.len());
     }
     let mut hoisted: Vec<Option<Value>> = vec![None; checks.len()];
@@ -555,7 +555,7 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
             func.layout.remove_block(c.cold);
         }
     }
-    if std::env::var_os("RAKIT_BCE_DEBUG").is_some() {
+    if std::env::var_os("CLIF_BCE_DEBUG").is_some() {
         let flags = cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
         match cranelift_codegen::verifier::verify_function(func, &flags) {
             Ok(()) => eprintln!("[bce] {:?}: verifies", h),
@@ -567,7 +567,7 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
                 // predictable path in a shared temp dir cannot be redirected by
                 // another user's symlink (CWE-59). Best-effort, debug-only.
                 let path = std::env::temp_dir()
-                    .join(format!("bce_bad-{}.rakit", std::process::id()));
+                    .join(format!("bce_bad-{}.clif", std::process::id()));
                 if let Ok(mut f) = std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -584,7 +584,7 @@ fn try_eliminate(func: &mut ir::Function, h: Block) -> bool {
 
 /// Returns whether any loop changed.
 pub fn run(func: &mut ir::Function) -> bool {
-    let dbg_on = std::env::var_os("RAKIT_BCE_DEBUG").is_some();
+    let dbg_on = std::env::var_os("CLIF_BCE_DEBUG").is_some();
     if dbg_on {
         eprintln!("[bce] fn {} blocks={}", func.name, func.layout.blocks().count());
     }

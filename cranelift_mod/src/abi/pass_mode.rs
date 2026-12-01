@@ -17,7 +17,7 @@ pub(super) trait ArgAbiExt<'tcx> {
 }
 
 fn reg_to_abi_param(reg: Reg) -> AbiParam {
-    let rakit_ty = match (reg.kind, reg.size.bytes()) {
+    let clif_ty = match (reg.kind, reg.size.bytes()) {
         (RegKind::Integer, 1) => types::I8,
         (RegKind::Integer, 2) => types::I16,
         (RegKind::Integer, 3..=4) => types::I32,
@@ -32,7 +32,7 @@ fn reg_to_abi_param(reg: Reg) -> AbiParam {
         }
         _ => unreachable!("{:?}", reg),
     };
-    AbiParam::new(rakit_ty)
+    AbiParam::new(clif_ty)
 }
 
 fn apply_attrs_to_abi_param(param: AbiParam, arg_attrs: ArgAttributes) -> AbiParam {
@@ -66,7 +66,7 @@ fn cast_target_to_abi_params(cast: &CastTarget) -> SmallVec<[(Size, AbiParam); 2
 
     // Note: Unlike the LLVM equivalent of this code we don't have separate branches for when there
     // is no prefix as a single unit, an array and a heterogeneous struct are not represented using
-    // different types in Rakit IR. Instead a single array of primitive types is used.
+    // different types in Cranelift IR. Instead a single array of primitive types is used.
 
     // Create list of fields in the main structure
     let args = cast
@@ -102,19 +102,19 @@ impl<'tcx> ArgAbiExt<'tcx> for ArgAbi<'tcx, Ty<'tcx>> {
             PassMode::Ignore => smallvec![],
             PassMode::Direct(attrs) => match self.layout.backend_repr {
                 BackendRepr::Scalar(scalar) => smallvec![apply_attrs_to_abi_param(
-                    AbiParam::new(scalar_to_rakit_type(tcx, scalar)),
+                    AbiParam::new(scalar_to_clif_type(tcx, scalar)),
                     attrs
                 )],
                 BackendRepr::SimdVector { .. } => {
-                    let vector_ty = crate::intrinsics::rakit_vector_type(tcx, self.layout);
+                    let vector_ty = crate::intrinsics::clif_vector_type(tcx, self.layout);
                     smallvec![AbiParam::new(vector_ty)]
                 }
                 _ => unreachable!("{:?}", self.layout.backend_repr),
             },
             PassMode::Pair(attrs_a, attrs_b) => match self.layout.backend_repr {
                 BackendRepr::ScalarPair { a, b, b_offset: _ } => {
-                    let a = scalar_to_rakit_type(tcx, a);
-                    let b = scalar_to_rakit_type(tcx, b);
+                    let a = scalar_to_clif_type(tcx, a);
+                    let b = scalar_to_clif_type(tcx, b);
                     smallvec![
                         apply_attrs_to_abi_param(AbiParam::new(a), attrs_a),
                         apply_attrs_to_abi_param(AbiParam::new(b), attrs_b),
@@ -159,20 +159,20 @@ impl<'tcx> ArgAbiExt<'tcx> for ArgAbi<'tcx, Ty<'tcx>> {
                 BackendRepr::Scalar(scalar) => (
                     None,
                     vec![apply_attrs_to_abi_param(
-                        AbiParam::new(scalar_to_rakit_type(tcx, scalar)),
+                        AbiParam::new(scalar_to_clif_type(tcx, scalar)),
                         attrs,
                     )],
                 ),
                 BackendRepr::SimdVector { .. } => {
-                    let vector_ty = crate::intrinsics::rakit_vector_type(tcx, self.layout);
+                    let vector_ty = crate::intrinsics::clif_vector_type(tcx, self.layout);
                     (None, vec![apply_attrs_to_abi_param(AbiParam::new(vector_ty), attrs)])
                 }
                 _ => unreachable!("{:?}", self.layout.backend_repr),
             },
             PassMode::Pair(attrs_a, attrs_b) => match self.layout.backend_repr {
                 BackendRepr::ScalarPair { a, b, b_offset: _ } => {
-                    let a = scalar_to_rakit_type(tcx, a);
-                    let b = scalar_to_rakit_type(tcx, b);
+                    let a = scalar_to_clif_type(tcx, a);
+                    let b = scalar_to_clif_type(tcx, b);
                     (
                         None,
                         vec![
@@ -285,7 +285,7 @@ pub(super) fn adjust_arg_for_abi<'tcx>(
     }
 }
 
-/// Create a [`CValue`] containing the value of a function parameter adding rakit function parameters
+/// Create a [`CValue`] containing the value of a function parameter adding clif function parameters
 /// as necessary.
 pub(super) fn cvalue_for_param<'tcx>(
     fx: &mut FunctionCx<'_, '_, 'tcx>,

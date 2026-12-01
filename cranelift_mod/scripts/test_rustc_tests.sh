@@ -65,7 +65,7 @@ rm tests/ui/never_type/diverging-inline-asm-input-place-copy.rs # same
 rm tests/ui/target-feature/missing-plusminus.rs # error not implemented
 rm -r tests/run-make/repr128-dwarf # debuginfo test
 rm -r tests/run-make/split-debuginfo # same
-rm -r tests/run-make/target-specs # i686 not supported by Rakit
+rm -r tests/run-make/target-specs # i686 not supported by Cranelift
 rm -r tests/run-make/mismatching-target-triples # same
 rm tests/ui/simd/simd-bitmask-notpow2.rs # non-pow-of-2 simd vector sizes
 rm tests/ui/attributes/fn-align-dyn.rs # per-function alignment not supported
@@ -146,9 +146,9 @@ rm -r tests/run-make/locate-panic-runtime
 # =============================================
 rm tests/ui/mir/mir_raw_fat_ptr.rs # same
 rm tests/ui/consts/const-mut-refs-crate.rs # same
-rm tests/ui/abi/large-byval-align.rs # exceeds implementation limit of Rakit
+rm tests/ui/abi/large-byval-align.rs # exceeds implementation limit of Cranelift
 rm -r tests/run-make/short-ice # ICE backtrace begin/end marker mismatch
-rm tests/ui/codegen/huge-stacks.rs # Rakit doesn't allow stack frames to exceed 4GB
+rm tests/ui/codegen/huge-stacks.rs # Cranelift doesn't allow stack frames to exceed 4GB
 rm -r tests/run-make/rustdoc/doctest/test_harness # different thread names likely caused by -Zpanic-abort-tests
 rm -r tests/run-make/requires-consistent-cpu-no-native # no -Ctarget-cpu=help support
 
@@ -192,7 +192,7 @@ rm -r tests/run-make/staticlib-rename-internal-symbols # needs files from static
 rm tests/ui/intrinsics/panic-uninitialized-zeroed.rs # really slow with unoptimized libstd
 rm tests/ui/process/process-panic-after-fork.rs # same
 
-cp ../dist/bin/rustdoc-rakit ../dist/bin/rustdoc # some tests expect bin/rustdoc to exist
+cp ../dist/bin/rustdoc-clif ../dist/bin/rustdoc # some tests expect bin/rustdoc to exist
 
 cat <<EOF | git apply -
 diff --git a/src/tools/compiletest/src/runtest/run_make.rs b/src/tools/compiletest/src/runtest/run_make.rs

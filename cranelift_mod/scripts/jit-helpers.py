@@ -31,7 +31,7 @@ class JitDecorator(gdb.FrameDecorator.FrameDecorator):
 
 class JitFilter:
     """
-    A backtrace filter which reads perf map files produced by rakit-jit.
+    A backtrace filter which reads perf map files produced by cranelift-jit.
     """
 
     def __init__(self):

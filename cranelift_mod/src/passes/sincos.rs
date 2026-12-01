@@ -16,7 +16,7 @@ pub fn run(
     func: &mut ir::Function,
     analyses: &mut crate::analyses::Analyses,
 ) -> bool {
-    if std::env::var_os("RAKIT_NO_SINCOS").is_some() {
+    if std::env::var_os("CLIF_NO_SINCOS").is_some() {
         return false;
     }
     let ptr_ty = module.isa().pointer_type();

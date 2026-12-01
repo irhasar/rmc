@@ -6878,3 +6878,35 @@ Supersedes the vendor part of both entries above.
   succeed, 9/9 benchmark outputs byte-identical to `rakit/`, `.text` identical
   (p1_arith 794538).
 - Trade-off, deliberate: the **first** build needs network access to crates.io.
+
+## Session (2026-11-30, correct restructure) — `cranelift_mod` = upstream + changes, no rename
+Supersedes both vendor entries above. The previous two attempts started from
+`rakit/` and renamed backwards, which left rename residue. This one starts from
+**`cg_clif_upstream/`** and applies only the substantive changes.
+- **The rename was `cranelift→rakit` AND `clif→rakit`.** Upstream uses
+  `clif_*` for internal identifiers (`clif_ty`, `clif_type`, `clif_comments`,
+  `clif_vector_type`, `clif_intcast`, …), `cranelift-*` only for crate names,
+  and `rustc-clif`/`cargo-clif` for the wrappers. Reconstructing from `rakit/`
+  therefore needs `rakit_X → cranelift_X` for crate names, but
+  `rakit → clif` for everything else — a plain `rakit → cranelift` gives
+  `cranelift_ty` and breaks the build against upstream's `clif_ty`.
+- **Method.** For each file, normalise the upstream file line by line
+  (`Cranelift→Rakit`, `cranelift→rakit`, `CLIF→RAKIT`, `clif→rakit`), align it
+  against the `rakit/` file with `difflib`, then emit **upstream's own line**
+  for every equal line and the modified line (un-normalised) only where a real
+  change exists. 20 files in `src` and 8 in `build_system` needed it; the other
+  25 + 21 were pure rename and are now byte-identical to upstream.
+- **`pretty_rakit.rs` is the rename of upstream `pretty_clif.rs`**, not a new
+  file; `rakitprof.rs` is new (→ `src/clifprof.rs`).
+- **`src/lib.rs`**: the `pub(crate) use rakit_opt::{...}` lines decode to
+  self-imports, so the block was replaced with the in-crate module tree
+  (`pub mod analyses/pass/passes/passtime/tunables` + the `pub use`
+  re-exports that `rakit-opt/src/lib.rs` used to provide).
+- **Env knobs are `CLIF_*`** (they were `RAKIT_*`), matching the `clif`
+  vocabulary; both the backend sources and the vendor patches were updated
+  together.
+- **Result**: `grep -ri rakit cranelift_mod` (excluding `build/`, `dist/`,
+  `vendor/`) returns **nothing**; the binary is `dist/bin/rustc-clif`. 9/9
+  benchmark outputs identical to `rakit/`; `.text` within 3-11 bytes; runtime
+  equal within noise (p1 55.6 vs 56.8 ms, p2 36.2/36.1, p4 60.6/60.3,
+  p8 21.7/21.9).

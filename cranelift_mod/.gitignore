@@ -15,7 +15,4 @@
 perf.data
 perf.data.old
 *.mm_profdata
-vendor/*/target
-
-# Generated from crates.io by patches/fetch-vendor.sh (not checked in)
-vendor/
+vendor+

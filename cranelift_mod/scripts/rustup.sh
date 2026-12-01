@@ -8,7 +8,7 @@ export RUSTC_GIT=../rust
 case $1 in
     "push")
         username=${2:-bjorn3}
-        branch=sync_rakit-$(date +%Y-%m-%d)
+        branch=sync_cg_clif-$(date +%Y-%m-%d)
         rustc-josh-sync push "$branch" "$username"
 	;;
     "pull")

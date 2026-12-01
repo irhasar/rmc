@@ -6,7 +6,7 @@
 # ordinary crates.io dependency (like upstream cg_clif), so a fresh checkout
 # builds with:
 #
-#     ./y.sh build --sysroot rakit
+#     ./y.sh build --sysroot cranelift
 #
 # which calls this script (when vendor/ is missing) and then apply-vendor.sh.
 set -e

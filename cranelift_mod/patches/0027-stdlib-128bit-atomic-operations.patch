@@ -3,7 +3,7 @@ From: bjorn3 <bjorn3@users.noreply.github.com>
 Date: Thu, 18 Feb 2021 18:45:28 +0100
 Subject: [PATCH] Disable 128bit atomic operations
 
-Rakit doesn't support them yet
+Cranelift doesn't support them yet
 ---
  library/core/src/panic/unwind_safe.rs | 4 ++--
  library/core/src/sync/atomic.rs       | 4 ++--

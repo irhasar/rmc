@@ -36,7 +36,7 @@ struct ArgValue<'tcx> {
     is_underaligned_pointee: bool,
 }
 
-fn rakit_sig_from_fn_abi<'tcx>(
+fn clif_sig_from_fn_abi<'tcx>(
     tcx: TyCtxt<'tcx>,
     default_call_conv: CallConv,
     fn_abi: &FnAbi<'tcx, Ty<'tcx>>,
@@ -91,7 +91,7 @@ pub(crate) fn get_function_sig<'tcx>(
     inst: Instance<'tcx>,
 ) -> Signature {
     assert!(!inst.args.has_infer());
-    rakit_sig_from_fn_abi(
+    clif_sig_from_fn_abi(
         tcx,
         default_call_conv,
         FullyMonomorphizedLayoutCx(tcx).fn_abi_of_instance(inst, ty::List::empty()),
@@ -134,7 +134,7 @@ impl<'tcx> FunctionCx<'_, '_, 'tcx> {
         let func_id = import_function(self.tcx, self.module, inst);
         let func_ref = self.module.declare_func_in_func(func_id, self.bcx.func);
 
-        if self.rakit_comments.enabled() {
+        if self.clif_comments.enabled() {
             self.add_comment(func_ref, format!("{:?}", inst));
         }
 
@@ -218,7 +218,7 @@ impl<'tcx> FunctionCx<'_, '_, 'tcx> {
         let func_id = declare_import_function(self.tcx, self.module, name, &sig);
         let func_ref = self.module.declare_func_in_func(func_id, self.bcx.func);
         let call_inst = self.bcx.ins().call(func_ref, args);
-        if self.rakit_comments.enabled() {
+        if self.clif_comments.enabled() {
             self.add_comment(func_ref, format!("{:?}", name));
             self.add_comment(call_inst, format!("lib_call {}", name));
         }
@@ -277,11 +277,11 @@ pub(crate) fn codegen_fn_prelude<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, start_
         Spread(Vec<Option<ArgValue<'tcx>>>),
     }
 
-    // FIXME implement variadics in rakit
+    // FIXME implement variadics in cranelift
     if fx.fn_abi.c_variadic {
         fx.tcx.dcx().span_fatal(
             fx.mir.span,
-            "Defining variadic functions is not yet supported by Rakit",
+            "Defining variadic functions is not yet supported by Cranelift",
         );
     }
 
@@ -578,7 +578,7 @@ pub(crate) fn codegen_terminator_call<'tcx>(
     let (func_ref, first_arg_override) = match instance {
         // Trait object call
         Some(Instance { def: InstanceKind::Virtual(_, idx), .. }) => {
-            if fx.rakit_comments.enabled() {
+            if fx.clif_comments.enabled() {
                 let nop_inst = fx.bcx.ins().nop();
                 fx.add_post_comment(
                     nop_inst,
@@ -590,7 +590,7 @@ pub(crate) fn codegen_terminator_call<'tcx>(
             }
 
             let (ptr, method) = crate::vtable::get_ptr_and_method_ref(fx, args[0].value, idx);
-            let sig = rakit_sig_from_fn_abi(fx.tcx, fx.target_config.default_call_conv, fn_abi);
+            let sig = clif_sig_from_fn_abi(fx.tcx, fx.target_config.default_call_conv, fn_abi);
             let sig = fx.bcx.import_signature(sig);
 
             (CallTarget::Indirect(sig, method), Some(ptr.get_addr(fx)))
@@ -604,13 +604,13 @@ pub(crate) fn codegen_terminator_call<'tcx>(
 
         // Indirect call
         None => {
-            if fx.rakit_comments.enabled() {
+            if fx.clif_comments.enabled() {
                 let nop_inst = fx.bcx.ins().nop();
                 fx.add_post_comment(nop_inst, "indirect call");
             }
 
             let func = func.load_scalar(fx);
-            let sig = rakit_sig_from_fn_abi(fx.tcx, fx.target_config.default_call_conv, fn_abi);
+            let sig = clif_sig_from_fn_abi(fx.tcx, fx.target_config.default_call_conv, fn_abi);
             let sig = fx.bcx.import_signature(sig);
 
             (CallTarget::Indirect(sig, func), None)
@@ -636,7 +636,7 @@ pub(crate) fn codegen_terminator_call<'tcx>(
             adjust_call_for_c_variadic(fx, fn_abi, source_info, func_ref, &mut call_args);
         }
 
-        if fx.rakit_comments.enabled() {
+        if fx.clif_comments.enabled() {
             let nop_inst = fx.bcx.ins().nop();
             with_no_trimmed_paths!(fx.add_post_comment(nop_inst, format!("abi: {:?}", fn_abi)));
         }
@@ -795,7 +795,7 @@ pub(crate) fn codegen_drop<'tcx>(
                 let fn_abi = FullyMonomorphizedLayoutCx(fx.tcx)
                     .fn_abi_of_instance(virtual_drop, ty::List::empty());
 
-                let sig = rakit_sig_from_fn_abi(fx.tcx, fx.target_config.default_call_conv, fn_abi);
+                let sig = clif_sig_from_fn_abi(fx.tcx, fx.target_config.default_call_conv, fn_abi);
                 let sig = fx.bcx.import_signature(sig);
                 codegen_call_with_unwind_action(
                     fx,

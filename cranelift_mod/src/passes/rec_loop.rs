@@ -3,8 +3,8 @@
 //! into a loop with a single recursive call per iteration:
 //!   `acc = 0; while x >= base { acc += F(x - c1); x -= c2; } return acc + x`
 //!
-//! LLVM does exactly this in its middle-end (`TailCallElim`), which rakit does
-//! not have. RAKIT is too low-level for a general pass, but the `fib`-shaped
+//! LLVM does exactly this in its middle-end (`TailCallElim`), which clif does
+//! not have. CLIF is too low-level for a general pass, but the `fib`-shaped
 //! pattern is cleanly recoverable and halves the number of recursive calls.
 //! The rewrite is only applied when every piece matches exactly (self-call,
 //! identity base, `+` of the two call results), so it is conservative.
@@ -14,7 +14,7 @@ use cranelift_codegen::ir::{self, Block, Inst, InstBuilder, Opcode, Value};
 
 /// Returns whether a self-recursive linear recurrence was rewritten.
 pub fn run(func: &mut ir::Function) -> bool {
-    if std::env::var_os("RAKIT_NO_REC_LOOP").is_some() {
+    if std::env::var_os("CLIF_NO_REC_LOOP").is_some() {
         return false;
     }
     let Some(p) = try_match(func) else { return false };

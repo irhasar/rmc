@@ -647,7 +647,7 @@ diff -ruN a/cranelift-codegen/src/licm.rs b/cranelift-codegen/src/licm.rs
 +//! local), and it is sound without a full alias analysis. Any other load is
 +//! blocked as soon as the loop contains a store.
 +//!
-+//! The pass is on by default; `RAKIT_NO_LICM=1` disables it (see `enabled`).
++//! The pass is on by default; `CLIF_NO_LICM=1` disables it (see `enabled`).
 +
 +use alloc::vec::Vec;
 +
@@ -666,7 +666,7 @@ diff -ruN a/cranelift-codegen/src/licm.rs b/cranelift-codegen/src/licm.rs
 +    #[cfg(feature = "std")]
 +    {
 +        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+        *ENABLED.get_or_init(|| std::env::var_os("RAKIT_NO_LICM").is_none())
++        *ENABLED.get_or_init(|| std::env::var_os("CLIF_NO_LICM").is_none())
 +    }
 +    #[cfg(not(feature = "std"))]
 +    {
@@ -674,12 +674,12 @@ diff -ruN a/cranelift-codegen/src/licm.rs b/cranelift-codegen/src/licm.rs
 +    }
 +}
 +
-+/// Whether to report each hoist (`RAKIT_LICM_DEBUG`), read once.
++/// Whether to report each hoist (`CLIF_LICM_DEBUG`), read once.
 +fn debug() -> bool {
 +    #[cfg(feature = "std")]
 +    {
 +        static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+        *DEBUG.get_or_init(|| std::env::var_os("RAKIT_LICM_DEBUG").is_some())
++        *DEBUG.get_or_init(|| std::env::var_os("CLIF_LICM_DEBUG").is_some())
 +    }
 +    #[cfg(not(feature = "std"))]
 +    {
@@ -2187,7 +2187,7 @@ diff -ruN a/cranelift-codegen/src/machinst/compile.rs b/cranelift-codegen/src/ma
              .expect("register allocation");
 +        // `std::env::var` locks a global map, and this runs once per function.
 +        static REGALLOC_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+        if *REGALLOC_DEBUG.get_or_init(|| std::env::var_os("RAKIT_REGALLOC_DEBUG").is_some()) {
++        if *REGALLOC_DEBUG.get_or_init(|| std::env::var_os("CLIF_REGALLOC_DEBUG").is_some()) {
 +            let output = &regalloc_ctx.output;
 +            let stack_ops = output.allocs.iter().filter(|a| a.as_stack().is_some()).count();
 +            if output.num_spillslots > 0 {
@@ -2280,12 +2280,12 @@ diff -ruN a/cranelift-codegen/src/vectorize.rs b/cranelift-codegen/src/vectorize
 +    StackSlotData, StackSlotKind, Value, ValueDef, types,
 +};
 +
-+/// Whether the pass is enabled at runtime (`RAKIT_NO_VECTORIZE` disables it).
++/// Whether the pass is enabled at runtime (`CLIF_NO_VECTORIZE` disables it).
 +pub fn enabled() -> bool {
 +    #[cfg(feature = "std")]
 +    {
 +        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+        *ENABLED.get_or_init(|| std::env::var_os("RAKIT_NO_VECTORIZE").is_none())
++        *ENABLED.get_or_init(|| std::env::var_os("CLIF_NO_VECTORIZE").is_none())
 +    }
 +    #[cfg(not(feature = "std"))]
 +    {
@@ -2293,12 +2293,12 @@ diff -ruN a/cranelift-codegen/src/vectorize.rs b/cranelift-codegen/src/vectorize
 +    }
 +}
 +
-+/// Whether to trace match decisions (`RAKIT_VEC_DEBUG`).
++/// Whether to trace match decisions (`CLIF_VEC_DEBUG`).
 +fn debug_enabled() -> bool {
 +    #[cfg(feature = "std")]
 +    {
 +        static DBG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+        *DBG.get_or_init(|| std::env::var_os("RAKIT_VEC_DEBUG").is_some())
++        *DBG.get_or_init(|| std::env::var_os("CLIF_VEC_DEBUG").is_some())
 +    }
 +    #[cfg(not(feature = "std"))]
 +    {
@@ -2314,12 +2314,12 @@ diff -ruN a/cranelift-codegen/src/vectorize.rs b/cranelift-codegen/src/vectorize
 +    };
 +}
 +
-+/// Whether to run the CLIF verifier after vectorizing (`RAKIT_VEC_VERIFY`).
++/// Whether to run the CLIF verifier after vectorizing (`CLIF_VEC_VERIFY`).
 +pub fn verify_enabled() -> bool {
 +    #[cfg(feature = "std")]
 +    {
 +        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+        *VERIFY.get_or_init(|| std::env::var_os("RAKIT_VEC_VERIFY").is_some())
++        *VERIFY.get_or_init(|| std::env::var_os("CLIF_VEC_VERIFY").is_some())
 +    }
 +    #[cfg(not(feature = "std"))]
 +    {
@@ -2523,7 +2523,7 @@ diff -ruN a/cranelift-codegen/src/vectorize.rs b/cranelift-codegen/src/vectorize
 +    // Trip bound: a literal is rematerialized in the guard, so it does not need
 +    // a dominating definition (the egraph rematerializes cheap constants at use
 +    // sites, which can put the constant inside the loop header — e.g. with
-+    // RAKIT_NO_LICM=1). A runtime bound must be loop-invariant (defined outside
++    // CLIF_NO_LICM=1). A runtime bound must be loop-invariant (defined outside
 +    // H/B) and of type i64. The `i+4 <= n` gate and `|dst-src| >= n*4` guard
 +    // work for any runtime n; n == 0 falls through to the scalar tail.
 +    let nv = dfg.resolve_aliases(n_side);

@@ -105,9 +105,9 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
             assert_eq!(src_lane_count, mask_lane_count);
             assert_eq!(src_lane_count, ret_lane_count);
 
-            let lane_rakit_ty = fx.rakit_type(ret_lane_ty).unwrap();
-            let index_lane_rakit_ty = fx.rakit_type(index_lane_ty).unwrap();
-            let mask_lane_rakit_ty = fx.rakit_type(mask_lane_ty).unwrap();
+            let lane_clif_ty = fx.clif_type(ret_lane_ty).unwrap();
+            let index_lane_clif_ty = fx.clif_type(index_lane_ty).unwrap();
+            let mask_lane_clif_ty = fx.clif_type(mask_lane_ty).unwrap();
             let ret_lane_layout = fx.layout_of(ret_lane_ty);
 
             let ptr = ptr.load_scalar(fx);
@@ -118,7 +118,7 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
                 let index_lane = index.value_lane(fx, lane_idx).load_scalar(fx);
                 let mask_lane = mask.value_lane(fx, lane_idx).load_scalar(fx);
                 let mask_lane = fx.bcx.ins().bitcast(
-                    mask_lane_rakit_ty.as_int(),
+                    mask_lane_clif_ty.as_int(),
                     MemFlagsData::new(),
                     mask_lane,
                 );
@@ -126,9 +126,9 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
                 let if_enabled = fx.bcx.create_block();
                 let if_disabled = fx.bcx.create_block();
                 let next = fx.bcx.create_block();
-                let res_lane = fx.bcx.append_block_param(next, lane_rakit_ty);
+                let res_lane = fx.bcx.append_block_param(next, lane_clif_ty);
 
-                let mask_lane = match mask_lane_rakit_ty {
+                let mask_lane = match mask_lane_clif_ty {
                     types::I32 | types::F32 => {
                         fx.bcx.ins().band_imm_u(mask_lane, 0x8000_0000u64 as i64)
                     }
@@ -142,14 +142,14 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
                 fx.bcx.seal_block(if_disabled);
 
                 fx.bcx.switch_to_block(if_enabled);
-                let index_lane = if index_lane_rakit_ty != types::I64 {
+                let index_lane = if index_lane_clif_ty != types::I64 {
                     fx.bcx.ins().sextend(types::I64, index_lane)
                 } else {
                     index_lane
                 };
                 let offset = fx.bcx.ins().imul(index_lane, scale);
                 let lane_ptr = fx.bcx.ins().iadd(ptr, offset);
-                let res = fx.bcx.ins().load(lane_rakit_ty, MemFlagsData::trusted(), lane_ptr, 0);
+                let res = fx.bcx.ins().load(lane_clif_ty, MemFlagsData::trusted(), lane_ptr, 0);
                 fx.bcx.ins().jump(next, &[res.into()]);
 
                 fx.bcx.switch_to_block(if_disabled);
@@ -165,9 +165,9 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
             }
 
             for lane_idx in std::cmp::min(src_lane_count, index_lane_count)..ret_lane_count {
-                let zero_lane = fx.bcx.ins().iconst(mask_lane_rakit_ty.as_int(), 0);
+                let zero_lane = fx.bcx.ins().iconst(mask_lane_clif_ty.as_int(), 0);
                 let zero_lane =
-                    fx.bcx.ins().bitcast(mask_lane_rakit_ty, MemFlagsData::new(), zero_lane);
+                    fx.bcx.ins().bitcast(mask_lane_clif_ty, MemFlagsData::new(), zero_lane);
                 ret.place_lane(fx, lane_idx)
                     .write_cvalue(fx, CValue::by_val(zero_lane, ret_lane_layout));
             }
@@ -440,7 +440,7 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
             let a = a.load_scalar(fx);
 
             // Using inline asm instead of fcvt_to_sint_sat as unrepresentable values are turned
-            // into 0x80000000 for which Rakit doesn't have a native instruction.
+            // into 0x80000000 for which Cranelift doesn't have a native instruction.
             codegen_inline_asm_inner(
                 fx,
                 &[InlineAsmTemplatePiece::String("cvtps2dq xmm0, xmm0".into())],
@@ -507,7 +507,7 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
             intrinsic_args!(fx, args => (a, count); intrinsic);
 
             let count_lane = count.force_stack(fx).0.load(fx, types::I64, MemFlagsData::trusted());
-            let lane_ty = fx.rakit_type(a.layout().ty.simd_size_and_type(fx.tcx).1).unwrap();
+            let lane_ty = fx.clif_type(a.layout().ty.simd_size_and_type(fx.tcx).1).unwrap();
             let max_count = fx.bcx.ins().iconst(types::I64, i64::from(lane_ty.bits() - 1));
             let saturated_count = fx.bcx.ins().umin(count_lane, max_count);
 
@@ -905,7 +905,7 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
 
             let imm8 = imm8.to_u8();
 
-            // Rakit does not currently support 256-bit or 512-bit SSA values, so we use the
+            // Cranelift does not currently support 256-bit or 512-bit SSA values, so we use the
             // 128-bit instruction on each 128-bit lane.
             for lane in 0..lane_count {
                 let a = a.value_typed_lane(fx, fx.tcx.types.u128, lane).load_scalar(fx);
@@ -1397,8 +1397,8 @@ pub(super) fn codegen_x86_llvm_intrinsic_call<'tcx>(
                 .warn(format!("unsupported x86 llvm intrinsic {}; replacing with trap", intrinsic));
             let msg = format!(
                 "{intrinsic} is not yet supported.\n\
-                 See https://github.com/rust-lang/rustc_codegen_rakit/issues/171\n\
-                 Please open an issue at https://github.com/rust-lang/rustc_codegen_rakit/issues"
+                 See https://github.com/rust-lang/rustc_codegen_cranelift/issues/171\n\
+                 Please open an issue at https://github.com/rust-lang/rustc_codegen_cranelift/issues"
             );
             crate::base::codegen_panic_nounwind(fx, &msg, span);
             return;
@@ -1429,8 +1429,8 @@ fn llvm_add_sub<'tcx>(
     let cb0 = int0.value_field(fx, FieldIdx::new(1)).load_scalar(fx);
 
     // c + carry -> c + second intermediate carry or borrow respectively
-    let rakit_ty = fx.rakit_type(a.layout().ty).unwrap();
-    let cb_in_as_int = fx.bcx.ins().uextend(rakit_ty, cb_in);
+    let clif_ty = fx.clif_type(a.layout().ty).unwrap();
+    let cb_in_as_int = fx.bcx.ins().uextend(clif_ty, cb_in);
     let cb_in_as_int = CValue::by_val(cb_in_as_int, fx.layout_of(a.layout().ty));
     let int1 = crate::num::codegen_checked_int_binop(fx, bin_op, c, cb_in_as_int);
     let (c, cb1) = int1.load_scalar_pair(fx);
@@ -1449,13 +1449,13 @@ enum PackSize {
 }
 
 impl PackSize {
-    fn ret_rakit_type(&self) -> Type {
+    fn ret_clif_type(&self) -> Type {
         match self {
             Self::U8 | Self::S8 => types::I8,
             Self::U16 | Self::S16 => types::I16,
         }
     }
-    fn src_rakit_type(&self) -> Type {
+    fn src_clif_type(&self) -> Type {
         match self {
             Self::U8 | Self::S8 => types::I16,
             Self::U16 | Self::S16 => types::I32,
@@ -1524,8 +1524,8 @@ fn pack_instruction<'tcx>(
     assert_eq!(ret_lane_ty, ret_size.ret_ty(fx.tcx));
     assert_eq!(src_lane_count * 2, ret_lane_count);
 
-    let min = fx.bcx.ins().iconst(ret_size.src_rakit_type(), ret_size.min());
-    let max = fx.bcx.ins().iconst(ret_size.src_rakit_type(), ret_size.max());
+    let min = fx.bcx.ins().iconst(ret_size.src_clif_type(), ret_size.min());
+    let max = fx.bcx.ins().iconst(ret_size.src_clif_type(), ret_size.max());
     let ret_lane_layout = fx.layout_of(ret_size.ret_ty(fx.tcx));
 
     let mut round = |source: CValue<'tcx>, source_offset: u64, dest_offset: u64| {
@@ -1538,7 +1538,7 @@ fn pack_instruction<'tcx>(
                 PackSize::U8 | PackSize::U16 => fx.bcx.ins().umin(sat, max),
                 PackSize::S8 | PackSize::S16 => fx.bcx.ins().smin(sat, max),
             };
-            let res = fx.bcx.ins().ireduce(ret_size.ret_rakit_type(), sat);
+            let res = fx.bcx.ins().ireduce(ret_size.ret_clif_type(), sat);
             let res_lane = CValue::by_val(res, ret_lane_layout);
             ret.place_lane(fx, dest_offset + idx).write_cvalue(fx, res_lane);
         }

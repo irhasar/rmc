@@ -1,6 +1,6 @@
-//! Opt-in wall-clock accounting for rakit's own RAKIT passes.
+//! Opt-in wall-clock accounting for clif's own CLIF passes.
 //!
-//! Enabled by `RAKIT_PASS_TIME=1`. Each pass accumulates nanoseconds in a
+//! Enabled by `CLIF_PASS_TIME=1`. Each pass accumulates nanoseconds in a
 //! thread-local cell; [`report`] prints the per-thread totals. Used to keep the
 //! compile-time cost of the custom passes honest without a profiler.
 
@@ -39,7 +39,7 @@ const NAMES: [&str; 9] = [
 ];
 
 fn enabled() -> bool {
-    *ENABLED.get_or_init(|| std::env::var_os("RAKIT_PASS_TIME").is_some())
+    *ENABLED.get_or_init(|| std::env::var_os("CLIF_PASS_TIME").is_some())
 }
 
 /// Run `f`, charging its wall time to `slot` when accounting is on.

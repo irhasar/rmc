@@ -20,14 +20,14 @@ use rustc_span::Symbol;
 use crate::constant::ConstantCx;
 use crate::debuginfo::{FunctionDebugContext, TypeDebugContext};
 use crate::prelude::*;
-use crate::pretty_rakit::{CommentWriter, format_rakit_ir_header};
+use crate::pretty_clif::{CommentWriter, format_clif_ir_header};
 use crate::{codegen_f16_f128, enable_verifier};
 
 pub(crate) struct CodegenedFunction {
     symbol_name: String,
     pub(crate) func_id: FuncId,
     pub(crate) func: Function,
-    rakit_comments: CommentWriter,
+    clif_comments: CommentWriter,
     func_debug_cx: Option<FunctionDebugContext>,
     inline_asm: String,
 }
@@ -83,7 +83,7 @@ pub(crate) fn codegen_fn<'tcx>(
     let target_config = module.target_config();
     let pointer_type = target_config.pointer_type();
     assert_eq!(pointer_ty(tcx), pointer_type);
-    let rakit_comments = crate::pretty_rakit::CommentWriter::new(tcx, instance, fn_abi);
+    let clif_comments = crate::pretty_clif::CommentWriter::new(tcx, instance, fn_abi);
 
     let func_debug_cx = if let Some(debug_context) = debug_context.as_deref_mut() {
         Some(debug_context.define_function(tcx, type_dbg, instance, fn_abi, &symbol_name, mir.span))
@@ -120,39 +120,39 @@ pub(crate) fn codegen_fn<'tcx>(
         caller_location: None, // set by `codegen_fn_prelude`
         exception_slot,
 
-        rakit_comments,
+        clif_comments,
         inline_asm: String::new(),
         inline_asm_index: 0,
         has_sse41,
     };
 
-    tcx.prof.generic_activity("codegen rakit ir").run(|| codegen_fn_body(&mut fx, start_block));
+    tcx.prof.generic_activity("codegen clif ir").run(|| codegen_fn_body(&mut fx, start_block));
     fx.bcx.seal_all_blocks();
     fx.bcx.finalize(fx.module.target_config());
 
     // Recover all necessary data from fx, before accessing func will prevent future access to it.
     let symbol_name = fx.symbol_name;
-    let rakit_comments = fx.rakit_comments;
+    let clif_comments = fx.clif_comments;
     let func_debug_cx = fx.func_debug_cx;
     let inline_asm = fx.inline_asm;
 
     fx.constants_cx.finalize(fx.tcx, &mut *fx.module);
 
-    if crate::pretty_rakit::should_write_ir(tcx.sess) {
-        crate::pretty_rakit::write_rakit_file(
+    if crate::pretty_clif::should_write_ir(tcx.sess) {
+        crate::pretty_clif::write_clif_file(
             tcx.output_filenames(()),
             &symbol_name,
             "unopt",
             module.isa(),
             &func,
-            &rakit_comments,
+            &clif_comments,
         );
     }
 
     // Verify function
-    verify_func(tcx, &rakit_comments, &func);
+    verify_func(tcx, &clif_comments, &func);
 
-    CodegenedFunction { symbol_name, func_id, func, rakit_comments, func_debug_cx, inline_asm }
+    CodegenedFunction { symbol_name, func_id, func, clif_comments, func_debug_cx, inline_asm }
 }
 
 pub(crate) fn compile_fn(
@@ -169,7 +169,7 @@ pub(crate) fn compile_fn(
 ) {
     let _timer = prof.generic_activity_with_arg("compile function", &*codegened_func.symbol_name);
 
-    let rakit_comments = codegened_func.rakit_comments;
+    let clif_comments = codegened_func.clif_comments;
     global_asm.push_str(&codegened_func.inline_asm);
 
     // Store function in context
@@ -177,10 +177,10 @@ pub(crate) fn compile_fn(
     context.clear();
     context.func = codegened_func.func;
 
-    // Inline small callees that live in the same codegen unit before optimizing. Rakit only
+    // Inline small callees that live in the same codegen unit before optimizing. Cranelift only
     // provides the mechanics; the heuristic lives in `crate::inliner`.
     if !bodies.is_empty()
-        && std::env::var_os("RAKIT_NO_CODEGEN_INLINE").is_none()
+        && std::env::var_os("CLIF_NO_CODEGEN_INLINE").is_none()
         && crate::tunables::optimize_for_runtime()
     {
         let inliner =
@@ -191,7 +191,7 @@ pub(crate) fn compile_fn(
         }
     }
 
-    // Run Rakit's codegen IR optimization pipeline. The pass manager owns the order
+    // Run Cranelift's codegen IR optimization pipeline. The pass manager owns the order
     // and the shared analysis cache; each pass is independent of the others.
     // `rec_loop` and `store_forward` must precede `unroll`, whose affine
     // analysis rejects any loop that still contains a call or touches memory.
@@ -200,22 +200,22 @@ pub(crate) fn compile_fn(
     // bottom-tested ones (one branch per iteration instead of a test plus a
     // back-jump).
     #[cfg(false)]
-    let _rakit_guard = {
+    let _clif_guard = {
         let isa = module.isa();
         let symbol_name = &codegened_func.symbol_name;
         let func_clone = context.func.clone();
-        let rakit_comments_clone = rakit_comments.clone();
+        let clif_comments_clone = clif_comments.clone();
 
-        let rakit = crate::pretty_rakit::format_rakit_ir_header(isa, symbol_name);
+        let clif = crate::pretty_clif::format_clif_ir_header(isa, symbol_name);
         crate::PrintOnPanic(move || {
-            let mut rakit = rakit.clone();
+            let mut clif = clif.clone();
             cranelift_codegen::write::decorate_function(
-                &mut &rakit_comments_clone,
-                &mut rakit,
+                &mut &clif_comments_clone,
+                &mut clif,
                 &func_clone,
             )
             .unwrap();
-            rakit
+            clif
         })
     };
 
@@ -259,24 +259,24 @@ pub(crate) fn compile_fn(
                 dcx.err(format!("{err:?}"));
                 let pretty_error = cranelift_codegen::print_errors::pretty_verifier_error(
                     &context.func,
-                    Some(Box::new(&rakit_comments)),
+                    Some(Box::new(&clif_comments)),
                     err,
                 );
                 eprintln!("{pretty_error}");
-                bug!("rakit verify error");
+                bug!("cranelift verify error");
             }
             Err(err) => {
-                let mut rakit = format_rakit_ir_header(module.isa(), &codegened_func.symbol_name);
+                let mut clif = format_clif_ir_header(module.isa(), &codegened_func.symbol_name);
                 cranelift_codegen::write::decorate_function(
-                    &mut &rakit_comments,
-                    &mut rakit,
+                    &mut &clif_comments,
+                    &mut clif,
                     &context.func,
                 )
                 .unwrap();
 
                 bug!(
                     "Error while defining {name}: {err:?}\n\n
-                    Post-optimization Rakit IR:\n{rakit}",
+                    Post-optimization Cranelift IR:\n{clif}",
                     name = codegened_func.symbol_name
                 );
             }
@@ -285,17 +285,17 @@ pub(crate) fn compile_fn(
 
     if should_write_ir {
         // Write optimized function to file for debugging
-        crate::pretty_rakit::write_rakit_file(
+        crate::pretty_clif::write_clif_file(
             output_filenames,
             &codegened_func.symbol_name,
             "opt",
             module.isa(),
             &context.func,
-            &rakit_comments,
+            &clif_comments,
         );
 
         if let Some(disasm) = &context.compiled_code().unwrap().vcode {
-            crate::pretty_rakit::write_ir_file(
+            crate::pretty_clif::write_ir_file(
                 output_filenames,
                 &format!("{}.vcode", codegened_func.symbol_name),
                 |file| file.write_all(disasm.as_bytes()),
@@ -315,12 +315,12 @@ pub(crate) fn compile_fn(
     });
 }
 
-fn verify_func(tcx: TyCtxt<'_>, writer: &crate::pretty_rakit::CommentWriter, func: &Function) {
+fn verify_func(tcx: TyCtxt<'_>, writer: &crate::pretty_clif::CommentWriter, func: &Function) {
     if !enable_verifier(tcx.sess) {
         return;
     }
 
-    tcx.prof.generic_activity("verify rakit ir").run(|| {
+    tcx.prof.generic_activity("verify clif ir").run(|| {
         let flags = cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
         match cranelift_codegen::verify_function(func, &flags) {
             Ok(_) => {}
@@ -332,7 +332,7 @@ fn verify_func(tcx: TyCtxt<'_>, writer: &crate::pretty_rakit::CommentWriter, fun
                     err,
                 );
                 eprintln!("{pretty_error}");
-                bug!("rakit verify error");
+                bug!("cranelift verify error");
             }
         }
     });
@@ -381,7 +381,7 @@ fn codegen_fn_body(fx: &mut FunctionCx<'_, '_, '_>, start_block: Block) {
             codegen_stmt(fx, block, stmt);
         }
 
-        if fx.rakit_comments.enabled() {
+        if fx.clif_comments.enabled() {
             let mut terminator_head = "\n".to_string();
             with_no_trimmed_paths!({
                 bb_data.terminator().kind.fmt_head(&mut terminator_head).unwrap();
@@ -562,7 +562,7 @@ fn codegen_fn_body(fx: &mut FunctionCx<'_, '_, '_>, start_block: Block) {
                     let narrow = fx.bcx.func.dfg.value_type(discr).bits() <= 64;
                     if narrow
                         && targets.iter().count() <= SMALL_SWITCH
-                        && std::env::var_os("RAKIT_NO_SMALL_SWITCH").is_none()
+                        && std::env::var_os("CLIF_NO_SMALL_SWITCH").is_none()
                     {
                         let cases: Vec<_> =
                             targets.iter().map(|(v, b)| (v, fx.get_block(b))).collect();
@@ -613,10 +613,10 @@ fn codegen_fn_body(fx: &mut FunctionCx<'_, '_, '_>, start_block: Block) {
                     )
                 });
             }
-            // FIXME(explicit_tail_calls): add support for tail calls to the rakit backend, once rakit supports tail calls
+            // FIXME(explicit_tail_calls): add support for tail calls to the cranelift backend, once cranelift supports tail calls
             TerminatorKind::TailCall { fn_span, .. } => span_bug!(
                 *fn_span,
-                "tail calls are not yet supported in `rustc_codegen_rakit` backend"
+                "tail calls are not yet supported in `rustc_codegen_cranelift` backend"
             ),
             TerminatorKind::InlineAsm {
                 asm_macro: _,
@@ -630,7 +630,7 @@ fn codegen_fn_body(fx: &mut FunctionCx<'_, '_, '_>, start_block: Block) {
                 if options.contains(InlineAsmOptions::MAY_UNWIND) {
                     fx.tcx.dcx().span_fatal(
                         source_info.span,
-                        "rakit doesn't support unwinding from inline assembly.",
+                        "cranelift doesn't support unwinding from inline assembly.",
                     );
                 }
 
@@ -642,7 +642,7 @@ fn codegen_fn_body(fx: &mut FunctionCx<'_, '_, '_>, start_block: Block) {
                 if have_labels {
                     fx.tcx.dcx().span_fatal(
                         source_info.span,
-                        "rakit doesn't support labels in inline assembly.",
+                        "cranelift doesn't support labels in inline assembly.",
                     );
                 }
 
@@ -725,7 +725,7 @@ fn codegen_stmt<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, cur_block: Block, stmt:
     match &stmt.kind {
         StatementKind::StorageLive(..) | StatementKind::StorageDead(..) => {} // Those are not very useful
         _ => {
-            if fx.rakit_comments.enabled() {
+            if fx.clif_comments.enabled() {
                 let inst = fx.bcx.func.layout.last_inst(cur_block).unwrap();
                 with_no_trimmed_paths!({
                     fx.add_post_comment(inst, format!("{:?}", stmt));
@@ -796,7 +796,7 @@ fn codegen_stmt<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, cur_block: Block, stmt:
                                 ty::Int(_) => CValue::by_val(fx.bcx.ins().ineg(val), layout),
                                 // FIXME(bytecodealliance/wasmtime#8312): Remove
                                 // once backend lowerings have been added to
-                                // Rakit.
+                                // Cranelift.
                                 ty::Float(FloatTy::F16) => {
                                     CValue::by_val(codegen_f16_f128::neg_f16(fx, val), layout)
                                 }
@@ -894,14 +894,14 @@ fn codegen_stmt<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, cur_block: Block, stmt:
                             lval.write_cvalue(fx, CValue::by_val(ptr, dest_layout))
                         }
                     } else {
-                        let to_rakit_ty = fx.rakit_type(to_ty).unwrap();
+                        let to_clif_ty = fx.clif_type(to_ty).unwrap();
                         let from = operand.load_scalar(fx);
 
-                        let res = rakit_int_or_float_cast(
+                        let res = clif_int_or_float_cast(
                             fx,
                             from,
                             type_sign(from_ty),
-                            to_rakit_ty,
+                            to_clif_ty,
                             type_sign(to_ty),
                         );
                         lval.write_cvalue(fx, CValue::by_val(res, dest_layout));
@@ -975,7 +975,7 @@ fn codegen_stmt<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, cur_block: Block, stmt:
                             operand.layout().align.bytes().max(1) as u8,
                             MemFlagsData::new(),
                         );
-                    } else if fx.rakit_type(operand.layout().ty) == Some(types::I8) {
+                    } else if fx.clif_type(operand.layout().ty) == Some(types::I8) {
                         // A runtime `u8`/`i8` repeated into a byte array: the value
                         // is only known at run time, so `emit_small_memset` (which
                         // takes the fill byte as a `u8`) cannot be used here.
@@ -1309,12 +1309,12 @@ fn codegen_panic_inner<'tcx>(
     };
     let func_id = fx.module.declare_function(symbol_name, Linkage::Import, &sig).unwrap();
     let func_ref = fx.module.declare_func_in_func(func_id, fx.bcx.func);
-    if fx.rakit_comments.enabled() {
+    if fx.clif_comments.enabled() {
         fx.add_comment(func_ref, format!("{:?}", symbol_name));
     }
 
     let nop_inst = fx.bcx.ins().nop();
-    if fx.rakit_comments.enabled() {
+    if fx.clif_comments.enabled() {
         fx.add_comment(nop_inst, format!("panic {}", symbol_name));
     }
 

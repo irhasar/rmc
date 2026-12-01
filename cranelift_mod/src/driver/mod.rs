@@ -28,7 +28,7 @@ fn predefine_mono_items<'tcx>(
                     let _inst_guard = crate::PrintOnPanic(|| format!("{:?} {}", instance, name));
                     let sig =
                         get_function_sig(tcx, module.target_config().default_call_conv, instance);
-                    let linkage = crate::linkage::get_rakit_linkage(
+                    let linkage = crate::linkage::get_clif_linkage(
                         mono_item,
                         data.linkage,
                         data.visibility,

@@ -65,7 +65,7 @@ impl Pass for MemcpyInlinePass {
 
 /// Split a constant copy size into `(offset, type)` moves, widest first.
 ///
-/// rakit's aggregate copies are 40, 56 or 72 bytes as often as they are a clean
+/// clif's aggregate copies are 40, 56 or 72 bytes as often as they are a clean
 /// multiple of 16 (`Option<Vec>`, `RawTableInner` bookkeeping), and the tail is
 /// what forced the libcall there. `None` for a size not worth inlining.
 fn chunk_plan(bytes: u64) -> Option<Vec<(i32, types::Type)>> {

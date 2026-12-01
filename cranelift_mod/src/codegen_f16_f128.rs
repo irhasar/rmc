@@ -60,7 +60,7 @@ fn f64_to_f16(fx: &mut FunctionCx<'_, '_, '_>, value: Value) -> Value {
 }
 
 // FIXME(bytecodealliance/wasmtime#8312): Remove once backend lowerings have
-// been added to Rakit.
+// been added to Cranelift.
 pub(crate) fn maybe_with_f16_to_f32(
     fx: &mut FunctionCx<'_, '_, '_>,
     val: Value,
@@ -76,7 +76,7 @@ pub(crate) fn maybe_with_f16_to_f32(
 }
 
 // FIXME(bytecodealliance/wasmtime#8312): Remove once backend lowerings have
-// been added to Rakit.
+// been added to Cranelift.
 pub(crate) fn maybe_with_f16_to_f32_pair(
     fx: &mut FunctionCx<'_, '_, '_>,
     a: Value,
@@ -110,7 +110,7 @@ pub(crate) fn fcmp(fx: &mut FunctionCx<'_, '_, '_>, cc: FloatCC, lhs: Value, rhs
                 FloatCC::LessThanOrEqual => ("__letf2", IntCC::SignedLessThanOrEqual),
                 FloatCC::GreaterThan => ("__gttf2", IntCC::SignedGreaterThan),
                 FloatCC::GreaterThanOrEqual => ("__getf2", IntCC::SignedGreaterThanOrEqual),
-                _ => unreachable!("not currently used in rustc_codegen_rakit: {cc:?}"),
+                _ => unreachable!("not currently used in rustc_codegen_cranelift: {cc:?}"),
             };
             let res = fx.lib_call(
                 name,
@@ -184,14 +184,14 @@ pub(crate) fn codegen_cast(
         };
         fx.lib_call(name, vec![AbiParam::new(from_ty)], vec![AbiParam::new(to_ty)], &[from])[0]
     } else if from_ty.is_int() && to_ty == types::F16 {
-        let res = rakit_int_or_float_cast(fx, from, from_signed, types::F32, false);
+        let res = clif_int_or_float_cast(fx, from, from_signed, types::F32, false);
         f32_to_f16(fx, res)
     } else if from_ty == types::F16 && to_ty.is_int() {
         let from = f16_to_f32(fx, from);
-        rakit_int_or_float_cast(fx, from, false, to_ty, to_signed)
+        clif_int_or_float_cast(fx, from, false, to_ty, to_signed)
     } else if from_ty.is_int() && to_ty == types::F128 {
         let (from, from_ty) = if from_ty.bits() < 32 {
-            (rakit_int_or_float_cast(fx, from, from_signed, types::I32, from_signed), types::I32)
+            (clif_int_or_float_cast(fx, from, from_signed, types::I32, from_signed), types::I32)
         } else {
             (from, from_ty)
         };

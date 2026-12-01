@@ -6,7 +6,7 @@
 //! an empty body. `Vec`, `String`, `Box<[T]>` and array drops all take that path,
 //! and in a program that drops a 4M-element vector it is a full O(n) spin loop.
 //!
-//! LLVM deletes such loops (`LoopDeletion`); RAKIT has no equivalent pass, so
+//! LLVM deletes such loops (`LoopDeletion`); CLIF has no equivalent pass, so
 //! the backend emitted the counter verbatim. A loop is deleted here when it
 //! computes nothing: no block in it has a side effect, every terminator stays
 //! inside the loop or takes the single exit edge, and no value it defines is used
@@ -276,7 +276,7 @@ fn dead_loop(
                 }
             }
         }
-        // `arguments()` does not include branch arguments, and rakit threads
+        // `arguments()` does not include branch arguments, and clif threads
         // loop state through them, so both have to be scanned.
         let mut escapes = false;
         for b in func.layout.blocks() {

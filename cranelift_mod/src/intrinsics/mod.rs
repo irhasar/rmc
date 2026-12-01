@@ -29,7 +29,7 @@ use rustc_span::{Spanned, Symbol, sym};
 use rustc_target::spec::PanicStrategy;
 
 pub(crate) use self::llvm::codegen_llvm_intrinsic_call;
-use crate::cast::rakit_intcast;
+use crate::cast::clif_intcast;
 use crate::codegen_f16_f128;
 use crate::debuginfo::EXCEPTION_HANDLER_CATCH;
 use crate::prelude::*;
@@ -55,13 +55,13 @@ fn report_atomic_type_validation_error<'tcx>(
     fx.bcx.ins().trap(TrapCode::user(1 /* unreachable */).unwrap());
 }
 
-pub(crate) fn rakit_vector_type<'tcx>(tcx: TyCtxt<'tcx>, layout: TyAndLayout<'tcx>) -> Type {
+pub(crate) fn clif_vector_type<'tcx>(tcx: TyCtxt<'tcx>, layout: TyAndLayout<'tcx>) -> Type {
     let (element, count) = match layout.backend_repr {
         BackendRepr::SimdVector { element, count } => (element, count),
         _ => unreachable!(),
     };
 
-    scalar_to_rakit_type(tcx, element).by(count.as_u32()).unwrap()
+    scalar_to_clif_type(tcx, element).by(count.as_u32()).unwrap()
 }
 
 fn simd_for_each_lane<'tcx>(
@@ -250,7 +250,7 @@ fn bool_to_zero_or_max_uint<'tcx>(
     ty: Ty<'tcx>,
     val: Value,
 ) -> Value {
-    let ty = fx.rakit_type(ty).unwrap();
+    let ty = fx.clif_type(ty).unwrap();
 
     let int_ty = match ty {
         types::F16 => types::I16,
@@ -270,15 +270,15 @@ fn bool_to_zero_or_max_uint<'tcx>(
 }
 
 /// A float constant of the given type, built from an `f64` literal.
-fn fconst(fx: &mut FunctionCx<'_, '_, '_>, rakit_ty: Type, v: f64) -> Value {
+fn fconst(fx: &mut FunctionCx<'_, '_, '_>, clif_ty: Type, v: f64) -> Value {
     let c = fx.bcx.ins().f64const(v);
-    if rakit_ty == types::F64 { c } else { fx.bcx.ins().fdemote(rakit_ty, c) }
+    if clif_ty == types::F64 { c } else { fx.bcx.ins().fdemote(clif_ty, c) }
 }
 
 /// Round a float toward zero without SSE4.1.
 ///
 /// `ftrunc` lowers to `roundss`/`roundsd` only when the target has SSE4.1; on
-/// the x86-64 baseline Rakit emits a libcall into compiler_builtins'
+/// the x86-64 baseline Cranelift emits a libcall into compiler_builtins'
 /// soft-float `truncf`, which dominated the image blur profile. An integer
 /// round-trip needs only SSE2.
 ///
@@ -287,14 +287,14 @@ fn fconst(fx: &mut FunctionCx<'_, '_, '_>, rakit_ty: Type, v: f64) -> Value {
 /// value converts without overflowing the integer. NaN and infinity fail the
 /// magnitude test and pass through unchanged, which is what truncation returns
 /// for them.
-fn trunc_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, rakit_ty: Type, bits: u32) -> Value {
-    if std::env::var_os("RAKIT_NO_TRUNC_INT").is_some() {
+fn trunc_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, clif_ty: Type, bits: u32) -> Value {
+    if std::env::var_os("CLIF_NO_TRUNC_INT").is_some() {
         return fx.bcx.ins().trunc(x);
     }
     let int_ty = if bits == 52 { types::I64 } else { types::I32 };
     let int_part = fx.bcx.ins().fcvt_to_sint_sat(int_ty, x);
-    let back = fx.bcx.ins().fcvt_from_sint(rakit_ty, int_part);
-    let limit = fconst(fx, rakit_ty, (2.0f64).powi(bits as i32));
+    let back = fx.bcx.ins().fcvt_from_sint(clif_ty, int_part);
+    let limit = fconst(fx, clif_ty, (2.0f64).powi(bits as i32));
     let abs = fx.bcx.ins().fabs(x);
     let small = fx.bcx.ins().fcmp(FloatCC::LessThan, abs, limit);
     // The round-trip loses the sign of zero: trunc(-0.4) must be -0.0, but the
@@ -312,9 +312,9 @@ fn trunc_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, rakit_ty: Type, bits
 ///
 /// Truncation differs from the floor by at most one, and only when it rounded
 /// up, so stepping down by one in exactly that case is exact.
-fn floor_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, rakit_ty: Type, bits: u32) -> Value {
-    let t = trunc_via_int(fx, x, rakit_ty, bits);
-    let one = fconst(fx, rakit_ty, 1.0);
+fn floor_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, clif_ty: Type, bits: u32) -> Value {
+    let t = trunc_via_int(fx, x, clif_ty, bits);
+    let one = fconst(fx, clif_ty, 1.0);
     let rounded_up = fx.bcx.ins().fcmp(FloatCC::GreaterThan, t, x);
     let down = fx.bcx.ins().fsub(t, one);
     // NaN and infinity compare false and keep `t`, which is already what
@@ -323,9 +323,9 @@ fn floor_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, rakit_ty: Type, bits
 }
 
 /// Round a float up without SSE4.1; the mirror image of [`floor_via_int`].
-fn ceil_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, rakit_ty: Type, bits: u32) -> Value {
-    let t = trunc_via_int(fx, x, rakit_ty, bits);
-    let one = fconst(fx, rakit_ty, 1.0);
+fn ceil_via_int(fx: &mut FunctionCx<'_, '_, '_>, x: Value, clif_ty: Type, bits: u32) -> Value {
+    let t = trunc_via_int(fx, x, clif_ty, bits);
+    let one = fconst(fx, clif_ty, 1.0);
     let rounded_down = fx.bcx.ins().fcmp(FloatCC::LessThan, t, x);
     let up = fx.bcx.ins().fadd(t, one);
     fx.bcx.ins().select(rounded_down, up, t)
@@ -375,7 +375,7 @@ pub(crate) fn codegen_intrinsic_call<'tcx>(
     Ok(())
 }
 
-/// How a float intrinsic is lowered: either directly to Rakit instructions, or to a call to an
+/// How a float intrinsic is lowered: either directly to Cranelift instructions, or to a call to an
 /// external (libm/compiler-builtins) function. This is unrelated to the Rust fallback bodies of
 /// intrinsics.
 // FIXME: the `Libcall` cases could probably all use the Rust fallback bodies instead, which would
@@ -574,7 +574,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             ret.write_cvalue(fx, CValue::by_val(res, layout));
         }
 
-        // The only difference between offset and arith_offset is regarding UB. Because Rakit
+        // The only difference between offset and arith_offset is regarding UB. Because Cranelift
         // doesn't have UB both are codegen'ed the same way
         sym::arith_offset => {
             intrinsic_args!(fx, args => (base, offset); intrinsic);
@@ -624,7 +624,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
 
             // FIXME trap on `ctlz_nonzero` with zero arg.
             let res = fx.bcx.ins().clz(val);
-            let res = rakit_intcast(fx, res, types::I32, false);
+            let res = clif_intcast(fx, res, types::I32, false);
             let res = CValue::by_val(res, ret.layout());
             ret.write_cvalue(fx, res);
         }
@@ -634,7 +634,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
 
             // FIXME trap on `cttz_nonzero` with zero arg.
             let res = fx.bcx.ins().ctz(val);
-            let res = rakit_intcast(fx, res, types::I32, false);
+            let res = clif_intcast(fx, res, types::I32, false);
             let res = CValue::by_val(res, ret.layout());
             ret.write_cvalue(fx, res);
         }
@@ -643,7 +643,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             let val = arg.load_scalar(fx);
 
             let res = fx.bcx.ins().popcnt(val);
-            let res = rakit_intcast(fx, res, types::I32, false);
+            let res = clif_intcast(fx, res, types::I32, false);
             let res = CValue::by_val(res, ret.layout());
             ret.write_cvalue(fx, res);
         }
@@ -709,7 +709,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
         sym::volatile_load | sym::unaligned_volatile_load => {
             intrinsic_args!(fx, args => (ptr); intrinsic);
 
-            // Rakit has no volatile bit in its IR: the fence provides the
+            // Cranelift has no volatile bit in its IR: the fence provides the
             // ordering volatile requires and keeps the vectorizer from widening
             // these accesses (it rejects blocks with side effects). A `notrap`
             // load is dropped when its result is unused, which would discard the
@@ -717,19 +717,19 @@ fn codegen_regular_intrinsic_call<'tcx>(
             let _ = fx.bcx.ins().fence();
             let inner_layout = fx.layout_of(ptr.layout().ty.builtin_deref(true).unwrap());
             let ptr_val = ptr.load_scalar(fx);
-            let rakit_ty = match inner_layout.layout.backend_repr {
+            let clif_ty = match inner_layout.layout.backend_repr {
                 BackendRepr::Scalar(scalar) => {
-                    Some(crate::common::scalar_to_rakit_type(fx.tcx, scalar))
+                    Some(crate::common::scalar_to_clif_type(fx.tcx, scalar))
                 }
                 BackendRepr::SimdVector { element, count } => Some(
-                    crate::common::scalar_to_rakit_type(fx.tcx, element)
+                    crate::common::scalar_to_clif_type(fx.tcx, element)
                         .by(count.as_u32())
                         .unwrap(),
                 ),
                 _ => None,
             };
             let size = inner_layout.size.bytes() as i64;
-            let val = match rakit_ty {
+            let val = match clif_ty {
                 // The x64 backend only lowers vector loads up to 128 bits.
                 Some(ty) if size <= 16 => {
                     let v = fx
@@ -873,7 +873,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
         _ if intrinsic.as_str().starts_with("atomic_singlethreadfence") => {
             intrinsic_args!(fx, args => (); intrinsic);
 
-            // FIXME use a compiler fence once Rakit supports it
+            // FIXME use a compiler fence once Cranelift supports it
             fx.bcx.ins().fence();
         }
         sym::atomic_load => {
@@ -905,9 +905,9 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let rakit_ty = fx.rakit_type(ty).unwrap();
+            let clif_ty = fx.clif_type(ty).unwrap();
 
-            let val = fx.bcx.ins().atomic_load(rakit_ty, MemFlagsData::trusted(), ptr);
+            let val = fx.bcx.ins().atomic_load(clif_ty, MemFlagsData::trusted(), ptr);
 
             let val = CValue::by_val(val, fx.layout_of(ty));
             ret.write_cvalue(fx, val);
@@ -958,7 +958,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let new = new.load_scalar(fx);
 
@@ -1003,7 +1003,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let amount = amount.load_scalar(fx);
 
@@ -1025,7 +1025,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let amount = amount.load_scalar(fx);
 
@@ -1047,7 +1047,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1069,7 +1069,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1091,7 +1091,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1113,7 +1113,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1135,7 +1135,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1157,7 +1157,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1179,7 +1179,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1201,7 +1201,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     return Ok(());
                 }
             }
-            let ty = fx.rakit_type(layout.ty).unwrap();
+            let ty = fx.clif_type(layout.ty).unwrap();
 
             let src = src.load_scalar(fx);
 
@@ -1230,7 +1230,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             let z = arg3.load_scalar(fx);
             let res = match (intrinsic, float_ty) {
                 // FIXME: calling `fma` from libc without FMA target feature uses expensive
-                // sofware emulation, use rakit intrinsic analogous to llvm.fmuladd.*.
+                // sofware emulation, use cranelift intrinsic analogous to llvm.fmuladd.*.
                 (sym::fma | sym::fmuladd, F32 | F64) => Codegen(fx.bcx.ins().fma(x, y, z)),
 
                 (sym::fma, F16) => Codegen(codegen_f16_f128::fma_f16(fx, x, y, z)),
@@ -1246,7 +1246,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             let val = match res {
                 Codegen(val) => val,
                 Libcall(name) => {
-                    let ty = fx.rakit_type(layout.ty).unwrap();
+                    let ty = fx.clif_type(layout.ty).unwrap();
                     let arg = AbiParam::new(ty);
                     fx.lib_call(name, vec![arg, arg, arg], vec![arg], &[x, y, z])[0]
                 }
@@ -1285,7 +1285,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             let val = match res {
                 Codegen(_) => span_bug!(source_info.span, "`powf` is always lowered to a libcall"),
                 Libcall(name) => {
-                    let ty = fx.rakit_type(layout.ty).unwrap();
+                    let ty = fx.clif_type(layout.ty).unwrap();
                     let arg = AbiParam::new(ty);
                     fx.lib_call(name, vec![arg, arg], vec![arg], &[x, y])[0]
                 }
@@ -1319,7 +1319,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                 (sym::minimum, F32 | F64) => Codegen(fx.bcx.ins().fmin(x, y)),
                 (sym::maximum, F32 | F64) => Codegen(fx.bcx.ins().fmax(x, y)),
                 // FIXME(bytecodealliance/wasmtime#8312): Use `fmin`/`fmax` directly for `f16` and
-                // `f128` once the lowerings have been implemented in Rakit.
+                // `f128` once the lowerings have been implemented in Cranelift.
                 (sym::minimum, F128) => Codegen(codegen_f16_f128::fmin_f128(fx, x, y)),
                 (sym::maximum, F128) => Codegen(codegen_f16_f128::fmax_f128(fx, x, y)),
                 (sym::minimum, F16) => {
@@ -1390,9 +1390,9 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     if fx.has_sse41 {
                         Codegen(fx.bcx.ins().floor(x))
                     } else {
-                        let rakit_ty = fx.rakit_type(layout.ty).unwrap();
+                        let clif_ty = fx.clif_type(layout.ty).unwrap();
                         let bits = if *float_ty == F64 { 52 } else { 23 };
-                        Codegen(floor_via_int(fx, x, rakit_ty, bits))
+                        Codegen(floor_via_int(fx, x, clif_ty, bits))
                     }
                 }
                 (sym::floor, F128) => Libcall("floorf128"),
@@ -1401,9 +1401,9 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     if fx.has_sse41 {
                         Codegen(fx.bcx.ins().ceil(x))
                     } else {
-                        let rakit_ty = fx.rakit_type(layout.ty).unwrap();
+                        let clif_ty = fx.clif_type(layout.ty).unwrap();
                         let bits = if *float_ty == F64 { 52 } else { 23 };
-                        Codegen(ceil_via_int(fx, x, rakit_ty, bits))
+                        Codegen(ceil_via_int(fx, x, clif_ty, bits))
                     }
                 }
                 (sym::ceil, F128) => Libcall("ceilf128"),
@@ -1412,9 +1412,9 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     if fx.has_sse41 {
                         Codegen(fx.bcx.ins().trunc(x))
                     } else {
-                        let rakit_ty = fx.rakit_type(layout.ty).unwrap();
+                        let clif_ty = fx.clif_type(layout.ty).unwrap();
                         let bits = if *float_ty == F64 { 52 } else { 23 };
-                        Codegen(trunc_via_int(fx, x, rakit_ty, bits))
+                        Codegen(trunc_via_int(fx, x, clif_ty, bits))
                     }
                 }
                 (sym::trunc, F128) => Libcall("truncf128"),
@@ -1429,7 +1429,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
                 (sym::round_ties_even, F128) => Libcall("rintf128"),
 
                 (sym::round, F32 | F64) => {
-                    // `round` is round-half-away-from-zero, which Rakit has
+                    // `round` is round-half-away-from-zero, which Cranelift has
                     // no instruction for, so it used to be a libcall into
                     // compiler_builtins' soft-float. A tempting identity is
                     // `copysign(trunc(x + copysign(0.5, x)), x)`, but that is
@@ -1437,16 +1437,16 @@ fn codegen_regular_intrinsic_call<'tcx>(
                     // under ties-to-even. Instead split x into its integral part
                     // and its exact fractional remainder and bump the integral
                     // part only when the remainder reaches one half.
-                    let rakit_ty = fx.rakit_type(layout.ty).unwrap();
+                    let clif_ty = fx.clif_type(layout.ty).unwrap();
                     let bits = if *float_ty == F64 { 52 } else { 23 };
                     let one = fx.bcx.ins().f64const(1.0);
                     let half = fx.bcx.ins().f64const(0.5);
                     let (one, half) = if *float_ty == F64 {
                         (one, half)
                     } else {
-                        (fx.bcx.ins().fdemote(rakit_ty, one), fx.bcx.ins().fdemote(rakit_ty, half))
+                        (fx.bcx.ins().fdemote(clif_ty, one), fx.bcx.ins().fdemote(clif_ty, half))
                     };
-                    let int_part = trunc_via_int(fx, x, rakit_ty, bits);
+                    let int_part = trunc_via_int(fx, x, clif_ty, bits);
                     // Exact: the fractional part is representable, so `fsub`
                     // introduces no error. NaN and infinity yield NaN here, which
                     // fails the comparison below and falls through to int_part.
@@ -1489,7 +1489,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
 
                 (sym::fabs, F128) | (_, F16) => {
                     // FIXME(bytecodealliance/wasmtime#8312): Use the native operations once
-                    // Rakit backend lowerings for `f16` are implemented.
+                    // Cranelift backend lowerings for `f16` are implemented.
                     // We use the intrinsic fallback bodies for the rest
                     return Err(Instance::new_raw(instance.def_id(), instance.args));
                 }
@@ -1499,7 +1499,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             let val = match res {
                 Codegen(val) => val,
                 Libcall(name) => {
-                    let ty = fx.rakit_type(layout.ty).unwrap();
+                    let ty = fx.clif_type(layout.ty).unwrap();
                     fx.lib_call(name, vec![AbiParam::new(ty)], vec![AbiParam::new(ty)], &[x])[0]
                 }
             };
@@ -1610,11 +1610,11 @@ fn codegen_regular_intrinsic_call<'tcx>(
             intrinsic_args!(fx, args => (f); intrinsic);
             let f = f.load_scalar(fx);
 
-            let res = crate::cast::rakit_int_or_float_cast(
+            let res = crate::cast::clif_int_or_float_cast(
                 fx,
                 f,
                 false,
-                fx.rakit_type(ret.layout().ty).unwrap(),
+                fx.clif_type(ret.layout().ty).unwrap(),
                 type_sign(ret.layout().ty),
             );
             ret.write_cvalue(fx, CValue::by_val(res, ret.layout()));
@@ -1671,11 +1671,11 @@ fn codegen_regular_intrinsic_call<'tcx>(
             ret.write_cvalue(fx, a);
         }
 
-        // FIXME implement variadics in rakit
+        // FIXME implement variadics in cranelift
         sym::va_arg => {
             fx.tcx.dcx().span_fatal(
                 source_info.span,
-                "Defining variadic functions is not yet supported by Rakit",
+                "Defining variadic functions is not yet supported by Cranelift",
             );
         }
 
@@ -1696,7 +1696,7 @@ fn codegen_regular_intrinsic_call<'tcx>(
             if intrinsic.must_be_overridden {
                 span_bug!(
                     source_info.span,
-                    "intrinsic {} must be overridden by codegen_rakit, but isn't",
+                    "intrinsic {} must be overridden by codegen_cranelift, but isn't",
                     intrinsic.name,
                 );
             }

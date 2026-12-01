@@ -67,7 +67,7 @@ impl Pass for RecLoopPass {
     }
 
     fn run(&mut self, pctx: &mut PassCtx<'_>) -> bool {
-        if std::env::var_os("RAKIT_NO_REC_LOOP").is_some() {
+        if std::env::var_os("CLIF_NO_REC_LOOP").is_some() {
             return false;
         }
         // `rec_loop::try_match` already rejects non-recursive functions at the
@@ -187,7 +187,7 @@ impl Pass for SincosPass {
     }
 
     fn run(&mut self, pctx: &mut PassCtx<'_>) -> bool {
-        if std::env::var_os("RAKIT_NO_SINCOS").is_some() {
+        if std::env::var_os("CLIF_NO_SINCOS").is_some() {
             return false;
         }
         // `sincos::run` already does one cheap walk to find sin/cos calls; a

@@ -19,14 +19,14 @@ pub(crate) struct SysrootConfig {
 #[derive(Copy, Clone, Debug)]
 pub(crate) enum SysrootKind {
     None,
-    Rakit,
+    Clif,
     Llvm,
 }
 
 pub(crate) fn build_sysroot(
     dirs: &Dirs,
     config: &SysrootConfig,
-    rakit_dylib_src: &CodegenBackend,
+    clif_dylib_src: &CodegenBackend,
     bootstrap_host_compiler: &Compiler,
     rustup_toolchain_name: Option<&str>,
     target_tuple: String,
@@ -43,12 +43,12 @@ pub(crate) fn build_sysroot(
 
     let is_native = bootstrap_host_compiler.target == target_tuple;
 
-    let rakit_dylib_path = match rakit_dylib_src {
+    let clif_dylib_path = match clif_dylib_src {
         CodegenBackend::Local(src_path) => {
             // Copy the backend
-            let rakit_dylib_path = dist_dir.join("lib").join(src_path.file_name().unwrap());
-            try_hard_link(src_path, &rakit_dylib_path);
-            CodegenBackend::Local(rakit_dylib_path)
+            let clif_dylib_path = dist_dir.join("lib").join(src_path.file_name().unwrap());
+            try_hard_link(src_path, &clif_dylib_path);
+            CodegenBackend::Local(clif_dylib_path)
         }
         CodegenBackend::Builtin(name) => CodegenBackend::Builtin(name.clone()),
     };
@@ -56,7 +56,7 @@ pub(crate) fn build_sysroot(
     let host = build_sysroot_for_target(
         dirs,
         bootstrap_host_compiler.clone(),
-        &rakit_dylib_path,
+        &clif_dylib_path,
         config,
     );
     host.install_into_sysroot(dist_dir);
@@ -70,7 +70,7 @@ pub(crate) fn build_sysroot(
                 bootstrap_target_compiler.set_cross_linker_and_runner();
                 bootstrap_target_compiler
             },
-            &rakit_dylib_path,
+            &clif_dylib_path,
             config,
         )
         .install_into_sysroot(dist_dir);
@@ -78,7 +78,7 @@ pub(crate) fn build_sysroot(
 
     // Build and copy rustc and cargo wrappers
     let wrapper_base_name = get_file_name(&bootstrap_host_compiler.rustc, "____", "bin");
-    for wrapper in ["rustc-rakit", "rustdoc-rakit", "cargo-rakit"] {
+    for wrapper in ["rustc-clif", "rustdoc-clif", "cargo-clif"] {
         let wrapper_name = wrapper_base_name.replace("____", wrapper);
 
         let mut build_cargo_wrapper_cmd = Command::new(&bootstrap_host_compiler.rustc);
@@ -105,7 +105,7 @@ pub(crate) fn build_sysroot(
                 .env("RUSTC", &bootstrap_host_compiler.rustc)
                 .env("RUSTDOC", &bootstrap_host_compiler.rustdoc);
         }
-        if let CodegenBackend::Builtin(name) = rakit_dylib_src {
+        if let CodegenBackend::Builtin(name) = clif_dylib_src {
             build_cargo_wrapper_cmd.env("BUILTIN_BACKEND", name);
         }
         spawn_and_wait(build_cargo_wrapper_cmd);
@@ -114,8 +114,8 @@ pub(crate) fn build_sysroot(
 
     let mut target_compiler = Compiler {
         cargo: bootstrap_host_compiler.cargo.clone(),
-        rustc: dist_dir.join(wrapper_base_name.replace("____", "rustc-rakit")),
-        rustdoc: dist_dir.join(wrapper_base_name.replace("____", "rustdoc-rakit")),
+        rustc: dist_dir.join(wrapper_base_name.replace("____", "rustc-clif")),
+        rustdoc: dist_dir.join(wrapper_base_name.replace("____", "rustdoc-clif")),
         rustflags: vec![],
         rustdocflags: vec![],
         target: target_tuple,
@@ -155,14 +155,14 @@ static STANDARD_LIBRARY: CargoProject =
 fn build_sysroot_for_target(
     dirs: &Dirs,
     compiler: Compiler,
-    rakit_dylib_path: &CodegenBackend,
+    clif_dylib_path: &CodegenBackend,
     config: &SysrootConfig,
 ) -> SysrootTarget {
     match config.sysroot_kind {
         SysrootKind::None => SysrootTarget { tuple: compiler.target, libs: vec![] },
         SysrootKind::Llvm => build_llvm_sysroot_for_target(compiler),
-        SysrootKind::Rakit => {
-            build_rakit_sysroot_for_target(dirs, compiler, rakit_dylib_path, config)
+        SysrootKind::Clif => {
+            build_clif_sysroot_for_target(dirs, compiler, clif_dylib_path, config)
         }
     }
 }
@@ -199,10 +199,10 @@ fn build_llvm_sysroot_for_target(compiler: Compiler) -> SysrootTarget {
     target_libs
 }
 
-fn build_rakit_sysroot_for_target(
+fn build_clif_sysroot_for_target(
     dirs: &Dirs,
     mut compiler: Compiler,
-    rakit_dylib_path: &CodegenBackend,
+    clif_dylib_path: &CodegenBackend,
     config: &SysrootConfig,
 ) -> SysrootTarget {
     let mut target_libs = SysrootTarget { tuple: compiler.target.clone(), libs: vec![] };
@@ -216,7 +216,7 @@ fn build_rakit_sysroot_for_target(
         apply_patches(dirs, "stdlib", &sysroot_src_orig, &STDLIB_SRC.to_path(dirs));
 
         // Cleanup the build dir, but keep the incremental cache for faster
-        // recompilation as it is not affected by changes in rakit.
+        // recompilation as it is not affected by changes in clif.
         ensure_empty_dir(&build_dir.join("build"));
     }
 
@@ -225,7 +225,7 @@ fn build_rakit_sysroot_for_target(
     if !config.panic_unwind_support {
         rustflags.push("-Cpanic=abort".to_owned());
     }
-    match rakit_dylib_path {
+    match clif_dylib_path {
         CodegenBackend::Local(path) => {
             rustflags.push(format!("-Zcodegen-backend={}", path.to_str().unwrap()));
         }
@@ -242,7 +242,7 @@ fn build_rakit_sysroot_for_target(
 
     rustflags.push("-Zdisable-incr-comp-backend-caching".to_owned());
 
-    if let Some(prefix) = env::var_os("RAKIT_STDLIB_REMAP_PATH_PREFIX") {
+    if let Some(prefix) = env::var_os("CLIF_STDLIB_REMAP_PATH_PREFIX") {
         rustflags.push("--remap-path-prefix".to_owned());
         rustflags.push(format!("library/={}/library", prefix.to_str().unwrap()));
     }
@@ -251,7 +251,7 @@ fn build_rakit_sysroot_for_target(
     build_cmd.arg("--profile=dist");
     build_cmd.arg("--features=backtrace panic-unwind");
     build_cmd.arg(format!("-Zroot-dir={}", STDLIB_SRC.to_path(dirs).display()));
-    build_cmd.env("__CARGO_DEFAULT_LIB_METADATA", "rakit");
+    build_cmd.env("__CARGO_DEFAULT_LIB_METADATA", "clif");
     if compiler.target.contains("apple") {
         build_cmd.env("CARGO_PROFILE_DIST_SPLIT_DEBUGINFO", "packed");
     }
@@ -270,7 +270,7 @@ fn build_rakit_sysroot_for_target(
     {
         let entry = entry.unwrap();
         if let Some(ext) = entry.path().extension() {
-            if ext == "d" || ext == "dSYM" || ext == "rakit" {
+            if ext == "d" || ext == "dSYM" || ext == "clif" {
                 continue;
             }
         } else {

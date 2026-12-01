@@ -1,6 +1,6 @@
-//! Loop optimisation on RAKIT.
+//! Loop optimisation on CLIF.
 //!
-//! Rakit ships no loop transformations, so a canonical counted loop keeps
+//! Cranelift ships no loop transformations, so a canonical counted loop keeps
 //! its full carried dependency chain: `acc = acc*3 + i; i += 1` stays a chain of
 //! dependent multiply-adds, one iteration deep. The fix that actually helps is
 //! *affine reassociation*: when the loop state is a linear function of itself,
@@ -19,7 +19,7 @@
 //! LLVM's advantage there is exactly this reassociation (plus unrolling).
 //!
 //! A body-duplicating unroller is also implemented, but it does not shorten the
-//! carried chain and measured slower, so it is off unless `RAKIT_UNROLL_CLONE`
+//! carried chain and measured slower, so it is off unless `CLIF_UNROLL_CLONE`
 //! is set.
 
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
@@ -203,7 +203,7 @@ fn merge_blocks(func: &mut ir::Function) {
 
 /// Collapse blocks that only forward their arguments to another block.
 ///
-/// rakit's `if`/`match` lowering leaves a one-instruction latch between the
+/// clif's `if`/`match` lowering leaves a one-instruction latch between the
 /// loop body and the header: the body jumps to the latch, the latch passes its
 /// parameters straight back to the header. That shape defeats `analyze`, which
 /// requires the body itself to carry the back edge, so the loop never unrolls
@@ -324,7 +324,7 @@ impl Forwarders {
         let layout = &func.layout;
         for &latch in &self.candidates {
             // Trivial: nothing but `nop`s and a single trailing `jump`, and
-            // nothing that defines a value. rakit's `nop` can carry results (it
+            // nothing that defines a value. clif's `nop` can carry results (it
             // stands in for a MIR statement whose value is discarded), and the
             // jump may then forward one of them; removing the block would dangle
             // that value, which the verifier reports as "defined by block N which
@@ -835,7 +835,7 @@ fn analyze(func: &ir::Function) -> Vec<Plan> {
             (i, rhs, lhs)
         };
         // The bound must be loop-invariant. A value defined inside the loop is
-        // only acceptable when it is a constant, which rakit emits inline in
+        // only acceptable when it is a constant, which clif emits inline in
         // the header for a literal trip count.
         let loop_blocks = [header, body];
         if const_of(func, bound).is_none() && defined_in(func, bound, &loop_blocks) {
@@ -920,7 +920,7 @@ fn clone_body(
     let dst_params: Vec<Value> = func.dfg.block_params(dst).to_vec();
 
     // Map header parameters to the clone's parameters, and every alias of a
-    // header parameter to the same clone parameter. rakit routinely emits
+    // header parameter to the same clone parameter. clif routinely emits
     // `v6 -> v2` aliases, and the body reads the loop state through those, so
     // resolving them here is what makes the clone read its own state. An entry in
     // `subst` overrides that mapping with a precomputed value.

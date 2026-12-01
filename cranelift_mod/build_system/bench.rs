@@ -36,8 +36,8 @@ pub(crate) fn benchmark(dirs: &Dirs, compiler: &Compiler) {
     };
 
     eprintln!("[BENCH COMPILE] ebobby/simple-raytracer");
-    let cargo_rakit = &compiler.cargo;
-    let rustc_rakit = &compiler.rustc;
+    let cargo_clif = &compiler.cargo;
+    let rustc_clif = &compiler.rustc;
     let rustflags = &compiler.rustflags.join("\x1f");
     let manifest_path = SIMPLE_RAYTRACER_REPO.source_dir().to_path(dirs).join("Cargo.toml");
     let target_dir = dirs.build_dir.join("simple-raytracer_target");
@@ -48,15 +48,15 @@ pub(crate) fn benchmark(dirs: &Dirs, compiler: &Compiler) {
         .to_str()
         .unwrap()
         .to_owned();
-    let raytracer_rakit = dirs
+    let raytracer_clif = dirs
         .build_dir
-        .join(get_file_name(&compiler.rustc, "raytracer_rakit", "bin"))
+        .join(get_file_name(&compiler.rustc, "raytracer_clif", "bin"))
         .to_str()
         .unwrap()
         .to_owned();
-    let raytracer_rakit_opt = dirs
+    let raytracer_clif_opt = dirs
         .build_dir
-        .join(get_file_name(&compiler.rustc, "raytracer_rakit_opt", "bin"))
+        .join(get_file_name(&compiler.rustc, "raytracer_clif_opt", "bin"))
         .to_str()
         .unwrap()
         .to_owned();
@@ -71,17 +71,17 @@ pub(crate) fn benchmark(dirs: &Dirs, compiler: &Compiler) {
         manifest_path = manifest_path.display(),
         target_dir = target_dir.display(),
     );
-    let rakit_build_cmd = format!(
-        "RUSTC={rustc_rakit} CARGO_ENCODED_RUSTFLAGS=\"{rustflags}\" {cargo_rakit} build --manifest-path {manifest_path} --target-dir {target_dir} && (rm {raytracer_rakit} || true) && ln {target_dir}/debug/main {raytracer_rakit}",
-        cargo_rakit = cargo_rakit.display(),
-        rustc_rakit = rustc_rakit.display(),
+    let clif_build_cmd = format!(
+        "RUSTC={rustc_clif} CARGO_ENCODED_RUSTFLAGS=\"{rustflags}\" {cargo_clif} build --manifest-path {manifest_path} --target-dir {target_dir} && (rm {raytracer_clif} || true) && ln {target_dir}/debug/main {raytracer_clif}",
+        cargo_clif = cargo_clif.display(),
+        rustc_clif = rustc_clif.display(),
         manifest_path = manifest_path.display(),
         target_dir = target_dir.display(),
     );
-    let rakit_build_opt_cmd = format!(
-        "RUSTC={rustc_rakit} CARGO_ENCODED_RUSTFLAGS=\"{rustflags}\" CARGO_BUILD_INCREMENTAL=true {cargo_rakit} build --manifest-path {manifest_path} --target-dir {target_dir} --release && (rm {raytracer_rakit_opt} || true) && ln {target_dir}/release/main {raytracer_rakit_opt}",
-        cargo_rakit = cargo_rakit.display(),
-        rustc_rakit = rustc_rakit.display(),
+    let clif_build_opt_cmd = format!(
+        "RUSTC={rustc_clif} CARGO_ENCODED_RUSTFLAGS=\"{rustflags}\" CARGO_BUILD_INCREMENTAL=true {cargo_clif} build --manifest-path {manifest_path} --target-dir {target_dir} --release && (rm {raytracer_clif_opt} || true) && ln {target_dir}/release/main {raytracer_clif_opt}",
+        cargo_clif = cargo_clif.display(),
+        rustc_clif = rustc_clif.display(),
         manifest_path = manifest_path.display(),
         target_dir = target_dir.display(),
     );
@@ -94,8 +94,8 @@ pub(crate) fn benchmark(dirs: &Dirs, compiler: &Compiler) {
         Some(&clean_cmd),
         &[
             ("cargo build", &llvm_build_cmd),
-            ("cargo-rakit build", &rakit_build_cmd),
-            ("cargo-rakit build --release", &rakit_build_opt_cmd),
+            ("cargo-clif build", &clif_build_cmd),
+            ("cargo-clif build --release", &clif_build_opt_cmd),
         ],
         &bench_compile_markdown,
     );
@@ -118,8 +118,8 @@ pub(crate) fn benchmark(dirs: &Dirs, compiler: &Compiler) {
         None,
         &[
             ("build/raytracer_cg_llvm", &raytracer_cg_llvm),
-            ("build/raytracer_rakit", &raytracer_rakit),
-            ("build/raytracer_rakit_opt", &raytracer_rakit_opt),
+            ("build/raytracer_clif", &raytracer_clif),
+            ("build/raytracer_clif_opt", &raytracer_clif_opt),
         ],
         &bench_run_markdown,
     );

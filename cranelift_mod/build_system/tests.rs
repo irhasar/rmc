@@ -251,7 +251,7 @@ const EXTENDED_SYSROOT_SUITE: &[TestCase] = &[
         if runner.is_native {
             let mut run_cmd = REGEX.test(&runner.target_compiler, &runner.dirs);
             // regex-capi and regex-debug don't have any tests. Nor do they contain any code
-            // that is useful to test with rakit. Skip building them to reduce test time.
+            // that is useful to test with clif. Skip building them to reduce test time.
             run_cmd.args([
                 "-p",
                 "regex",
@@ -449,7 +449,7 @@ pub(crate) fn run_tests(
     sysroot_config: &SysrootConfig,
     use_unstable_features: bool,
     skip_tests: &[&str],
-    rakit_dylib: &CodegenBackend,
+    clif_dylib: &CodegenBackend,
     bootstrap_host_compiler: &Compiler,
     rustup_toolchain_name: Option<&str>,
     target_tuple: String,
@@ -462,7 +462,7 @@ pub(crate) fn run_tests(
         let target_compiler = build_sysroot::build_sysroot(
             dirs,
             &SysrootConfig { sysroot_kind: SysrootKind::None, ..*sysroot_config },
-            rakit_dylib,
+            clif_dylib,
             bootstrap_host_compiler,
             rustup_toolchain_name,
             target_tuple.clone(),
@@ -495,7 +495,7 @@ pub(crate) fn run_tests(
         let target_compiler = build_sysroot::build_sysroot(
             dirs,
             sysroot_config,
-            rakit_dylib,
+            clif_dylib,
             bootstrap_host_compiler,
             rustup_toolchain_name,
             target_tuple.clone(),
@@ -608,7 +608,7 @@ impl<'a> TestRunner<'a> {
                         "jit",
                     ]);
                     if !args.is_empty() {
-                        jit_cmd.env("RAKIT_JIT_ARGS", args);
+                        jit_cmd.env("CLIF_JIT_ARGS", args);
                     }
                     spawn_and_wait(jit_cmd);
                 }

@@ -73,7 +73,7 @@ fn main() {
     let mut out_dir = std::env::current_dir().unwrap();
     let mut download_dir = None;
     let mut sysroot_config = SysrootConfig {
-        sysroot_kind: SysrootKind::Rakit,
+        sysroot_kind: SysrootKind::Clif,
         panic_unwind_support: false,
         keep_sysroot: false,
     };
@@ -96,7 +96,7 @@ fn main() {
             "--sysroot" => {
                 sysroot_config.sysroot_kind = match args.next().as_deref() {
                     Some("none") => SysrootKind::None,
-                    Some("rakit") => SysrootKind::Rakit,
+                    Some("clif") => SysrootKind::Clif,
                     Some("llvm") => SysrootKind::Llvm,
                     Some(arg) => arg_error!("Unknown sysroot kind {}", arg),
                     None => arg_error!("--sysroot requires argument"),
@@ -195,7 +195,7 @@ fn main() {
     env::set_var("RUSTC", "rustc_should_be_set_explicitly");
     env::set_var("RUSTDOC", "rustdoc_should_be_set_explicitly");
 
-    let rakit_dylib = if let Some(name) = use_backend {
+    let clif_dylib = if let Some(name) = use_backend {
         CodegenBackend::Builtin(name)
     } else {
         CodegenBackend::Local(build_backend::build_backend(
@@ -215,7 +215,7 @@ fn main() {
                 &sysroot_config,
                 use_unstable_features,
                 &skip_tests.iter().map(|test| &**test).collect::<Vec<_>>(),
-                &rakit_dylib,
+                &clif_dylib,
                 &bootstrap_host_compiler,
                 rustup_toolchain_name.as_deref(),
                 target_tuple.clone(),
@@ -229,7 +229,7 @@ fn main() {
             abi_cafe::run(
                 &sysroot_config,
                 &dirs,
-                &rakit_dylib,
+                &clif_dylib,
                 rustup_toolchain_name.as_deref(),
                 &bootstrap_host_compiler,
             );
@@ -238,7 +238,7 @@ fn main() {
             build_sysroot::build_sysroot(
                 &dirs,
                 &sysroot_config,
-                &rakit_dylib,
+                &clif_dylib,
                 &bootstrap_host_compiler,
                 rustup_toolchain_name.as_deref(),
                 target_tuple,
@@ -248,7 +248,7 @@ fn main() {
             let compiler = build_sysroot::build_sysroot(
                 &dirs,
                 &sysroot_config,
-                &rakit_dylib,
+                &clif_dylib,
                 &bootstrap_host_compiler,
                 rustup_toolchain_name.as_deref(),
                 target_tuple,

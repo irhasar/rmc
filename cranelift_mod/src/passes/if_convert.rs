@@ -1,10 +1,10 @@
-//! If-conversion of two-way diamonds on RAKIT.
+//! If-conversion of two-way diamonds on CLIF.
 //!
-//! rakit lowers a short `if cond { a } else { b }` whose arms only compute a
+//! clif lowers a short `if cond { a } else { b }` whose arms only compute a
 //! value into a diamond: a `brif` from the head to a *then* and an *else* block,
 //! both of which `jump` to a common *join* that receives the chosen value as a
 //! parameter. When the arms are small and side-effect-free, the diamond is
-//! equivalent to a `select` in the head, which Rakit lowers to a `cmove`.
+//! equivalent to a `select` in the head, which Cranelift lowers to a `cmove`.
 //!
 //! Two effects matter here. The obvious one is that a `cmove` cannot mispredict,
 //! where the original branch can: a data-dependent condition inside a loop (a
@@ -32,7 +32,7 @@ use cranelift_codegen::ir::{self, Block, Inst, InstBuilder, InstructionData, Opc
 const MAX_ARM_INSTS: usize = 8;
 
 /// Whether `inst` is safe to evaluate unconditionally: one result, no side
-/// effects, and no trap. This mirrors Rakit's `is_pure_for_egraph`, which
+/// effects, and no trap. This mirrors Cranelift's `is_pure_for_egraph`, which
 /// the vendored copy does not export.
 fn is_speculatable(func: &ir::Function, inst: Inst) -> bool {
     let data = &func.dfg.insts[inst];
@@ -212,7 +212,7 @@ fn arm_value(arm: &Arm, map: &FxHashMap<Value, Value>) -> Value {
 /// Clone `arm`'s body (minus its terminator) in front of `brif` and return the
 /// old-to-new value map.
 ///
-/// Aliases of an arm's results are common (rakit emits `v6 -> v2` chains), and a
+/// Aliases of an arm's results are common (clif emits `v6 -> v2` chains), and a
 /// cloned instruction that reads such an alias must be redirected to the clone
 /// too, or it would keep pointing at the original instruction about to be
 /// deleted.

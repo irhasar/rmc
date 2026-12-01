@@ -1,4 +1,4 @@
-//! Defines [`Pointer`] which is used to improve the quality of the generated rakit ir for pointer
+//! Defines [`Pointer`] which is used to improve the quality of the generated clif ir for pointer
 //! operations.
 
 use cranelift_codegen::ir::immediates::Offset32;

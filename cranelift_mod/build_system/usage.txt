@@ -1,18 +1,18 @@
-The build system of rakit.
+The build system of clif.
 
 USAGE:
     ./y.sh prepare [--out-dir DIR] [--download-dir DIR]
-    ./y.sh build [--sysroot none|rakit|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen]
-    ./y.sh test [--sysroot none|rakit|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen] [--skip-test TESTNAME]
-    ./y.sh abi-cafe [--sysroot none|rakit|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen]
-    ./y.sh bench [--sysroot none|rakit|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen]
+    ./y.sh build [--sysroot none|clif|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen]
+    ./y.sh test [--sysroot none|clif|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen] [--skip-test TESTNAME]
+    ./y.sh abi-cafe [--sysroot none|clif|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen]
+    ./y.sh bench [--sysroot none|clif|llvm] [--out-dir DIR] [--download-dir DIR] [--no-unstable-features] [--frozen]
     ./y.sh check-todo
 
 OPTIONS:
-    --sysroot none|rakit|llvm
+    --sysroot none|clif|llvm
             Which sysroot libraries to use:
             `none` will not include any standard library in the sysroot.
-            `rakit` will build the standard library using Rakit.
+            `clif` will build the standard library using Cranelift.
             `llvm` will use the pre-compiled standard library of rustc which is compiled with LLVM.
 
     --keep-sysroot
@@ -42,7 +42,7 @@ OPTIONS:
             Skip testing the TESTNAME test. The test name format is the same as config.txt.
 
     --use-backend NAME
-            Use the existing Rakit (or other) backend of the rustc with which we built.
+            Use the existing Cranelift (or other) backend of the rustc with which we built.
             Warning: This is meant for use in rust's CI only!
 
 REQUIREMENTS:

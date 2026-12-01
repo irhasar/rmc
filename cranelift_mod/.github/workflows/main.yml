@@ -58,7 +58,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      RAKIT_EXPENSIVE_CHECKS: 1
+      CG_CLIF_EXPENSIVE_CHECKS: 1
 
     strategy:
       fail-fast: false
@@ -107,7 +107,7 @@ jobs:
     - name: Cache cargo target dir
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: build/rakit
+        path: build/cg_clif
         key: ${{ runner.os }}-${{ matrix.env.TARGET_TUPLE }}-cargo-build-target-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
 
     - name: Set MinGW as the default toolchain
@@ -147,7 +147,7 @@ jobs:
       run: ./y.sh test --sysroot llvm --no-unstable-features ${TEST_ARGS}
 
 
-  # This job doesn't use rakit in any way. It checks that all rakit tests work with cg_llvm too.
+  # This job doesn't use cg_clif in any way. It checks that all cg_clif tests work with cg_llvm too.
   test_llvm:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -189,7 +189,7 @@ jobs:
     - name: Cache cargo target dir
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: build/rakit
+        path: build/cg_clif
         key: ${{ runner.os }}-x86_64-unknown-linux-gnu-cargo-build-target-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
 
     - name: Install hyperfine
@@ -212,7 +212,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Intentionally using an older ubuntu version to lower the glibc requirements of the distributed rakit
+          # Intentionally using an older ubuntu version to lower the glibc requirements of the distributed cg_clif
           - os: ubuntu-22.04
             env:
               TARGET_TUPLE: x86_64-unknown-linux-gnu
@@ -240,7 +240,7 @@ jobs:
     - name: Cache cargo target dir
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: build/rakit
+        path: build/cg_clif
         key: ${{ runner.os }}-${{ matrix.env.TARGET_TUPLE }}-dist-cargo-build-target-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
 
     - name: Set MinGW as the default toolchain
@@ -253,14 +253,14 @@ jobs:
     - name: Build sysroot
       run: ./y.sh build
 
-    - name: Package prebuilt rakit
-      run: tar cvfJ rakit.tar.xz dist
+    - name: Package prebuilt cg_clif
+      run: tar cvfJ cg_clif.tar.xz dist
 
-    - name: Upload prebuilt rakit
+    - name: Upload prebuilt cg_clif
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       with:
-        name: rakit-${{ matrix.env.TARGET_TUPLE }}
-        path: rakit.tar.xz
+        name: cg_clif-${{ matrix.env.TARGET_TUPLE }}
+        path: cg_clif.tar.xz
 
   release:
     runs-on: ubuntu-latest
@@ -290,7 +290,7 @@ jobs:
           mkdir release/
           pushd artifacts/
           for dir in *; do
-            mv $dir/rakit.tar.xz ../release/$dir.tar.xz
+            mv $dir/cg_clif.tar.xz ../release/$dir.tar.xz
             rmdir $dir/ # verify $dir is empty
           done
           popd

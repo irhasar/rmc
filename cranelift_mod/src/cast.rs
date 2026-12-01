@@ -3,7 +3,7 @@
 use crate::codegen_f16_f128;
 use crate::prelude::*;
 
-pub(crate) fn rakit_intcast(
+pub(crate) fn clif_intcast(
     fx: &mut FunctionCx<'_, '_, '_>,
     val: Value,
     to: Type,
@@ -28,7 +28,7 @@ pub(crate) fn rakit_intcast(
     }
 }
 
-pub(crate) fn rakit_int_or_float_cast(
+pub(crate) fn clif_int_or_float_cast(
     fx: &mut FunctionCx<'_, '_, '_>,
     from: Value,
     from_signed: bool,
@@ -38,7 +38,7 @@ pub(crate) fn rakit_int_or_float_cast(
     let from_ty = fx.bcx.func.dfg.value_type(from);
 
     // FIXME(bytecodealliance/wasmtime#8312): Remove in favour of native
-    // Rakit operations once Rakit backends have lowerings for them.
+    // Cranelift operations once Cranelift backends have lowerings for them.
     if matches!(from_ty, types::F16 | types::F128)
         || matches!(to_ty, types::F16 | types::F128) && from_ty != to_ty
     {
@@ -47,12 +47,12 @@ pub(crate) fn rakit_int_or_float_cast(
 
     if from_ty.is_int() && to_ty.is_int() {
         // int-like -> int-like
-        rakit_intcast(
+        clif_intcast(
             fx,
             from,
             to_ty,
             // This is correct as either from_signed == to_signed (=> this is trivially correct)
-            // Or from_rakit_ty == to_rakit_ty, which means this is a no-op.
+            // Or from_clif_ty == to_clif_ty, which means this is a no-op.
             from_signed,
         )
     } else if from_ty.is_int() && to_ty.is_float() {

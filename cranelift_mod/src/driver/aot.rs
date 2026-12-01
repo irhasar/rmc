@@ -220,8 +220,8 @@ fn compile_cgu(
     kind: ModuleKind,
 ) -> Result<CompiledModule, String> {
     prof.generic_activity_with_arg("compile functions", &*cgu_name).run(|| {
-        if crate::rakitprof::enabled() {
-            cranelift_codegen::timing::set_thread_profiler(Box::new(crate::rakitprof::PassProfiler));
+        if crate::clifprof::enabled() {
+            cranelift_codegen::timing::set_thread_profiler(Box::new(crate::clifprof::PassProfiler));
         } else {
             cranelift_codegen::timing::set_thread_profiler(Box::new(super::MeasuremeProfiler(
                 prof.clone(),
@@ -269,7 +269,7 @@ fn compile_cgu(
             );
         }
         crate::passtime::report(&cgu_name);
-        crate::rakitprof::report();
+        crate::clifprof::report();
     });
 
     let global_asm_object_file =
@@ -413,7 +413,7 @@ impl WriteBackendMethods for AotDriver {
             prof,
             dcx.handle(),
             &cgcx.output_filenames,
-            config.emit_ir || crate::pretty_rakit::dump_ir_enabled(),
+            config.emit_ir || crate::pretty_clif::dump_ir_enabled(),
             module.module_llvm,
             module.name,
             module.kind,

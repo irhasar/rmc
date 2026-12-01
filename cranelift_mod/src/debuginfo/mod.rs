@@ -32,7 +32,7 @@ use crate::debuginfo::emit::{address_for_data, address_for_func};
 use crate::prelude::*;
 
 pub(crate) fn producer(sess: &Session) -> String {
-    format!("rustc version {} with rakit {}", sess.cfg_version, cranelift_codegen::VERSION)
+    format!("rustc version {} with cranelift {}", sess.cfg_version, cranelift_codegen::VERSION)
 }
 
 pub(crate) struct DebugContext {

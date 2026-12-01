@@ -9,7 +9,7 @@ use rustc_target::spec::Arch;
 use super::*;
 use crate::prelude::*;
 
-/// The Rakit `IntCC` for an integer SIMD comparison intrinsic, or `None`
+/// The Cranelift `IntCC` for an integer SIMD comparison intrinsic, or `None`
 /// when `lane_ty` is not an integer lane type.
 fn simd_int_cmp_cc(lane_ty: Ty<'_>, intrinsic: Symbol) -> Option<IntCC> {
     let unsigned = match lane_ty.kind() {
@@ -34,21 +34,21 @@ fn simd_int_cmp_cc(lane_ty: Ty<'_>, intrinsic: Symbol) -> Option<IntCC> {
     })
 }
 
-/// Whether `arch` lowers a 128-bit integer `icmp` on `rakit_ty` to a single
+/// Whether `arch` lowers a 128-bit integer `icmp` on `clif_ty` to a single
 /// vector instruction. Restricted to ISAs whose lowering fills each lane with
 /// all-ones, which is what the Rust SIMD comparison contract requires; other
 /// targets keep the scalar per-lane path.
-fn simd_cmp_lowers_to_vector_instr(arch: &Arch, rakit_ty: Type) -> bool {
+fn simd_cmp_lowers_to_vector_instr(arch: &Arch, clif_ty: Type) -> bool {
     matches!(arch, Arch::X86_64)
-        && matches!(rakit_ty, types::I8X16 | types::I16X8 | types::I32X4 | types::I64X2)
+        && matches!(clif_ty, types::I8X16 | types::I16X8 | types::I32X4 | types::I64X2)
 }
 
-/// Whether `simd_bitmask` on a `lane_count`-lane vector of `lane_rakit_ty` is a
+/// Whether `simd_bitmask` on a `lane_count`-lane vector of `lane_clif_ty` is a
 /// single instruction on `arch` (`pmovmskb` via `vhigh_bits`).
-fn simd_bitmask_uses_vhigh_bits(arch: &Arch, lane_count: u64, lane_rakit_ty: Type) -> bool {
+fn simd_bitmask_uses_vhigh_bits(arch: &Arch, lane_count: u64, lane_clif_ty: Type) -> bool {
     *arch == Arch::X86_64
         && matches!(
-            (lane_rakit_ty, lane_count),
+            (lane_clif_ty, lane_count),
             (types::I8, 16) | (types::I16, 8) | (types::I32, 4) | (types::I64, 2)
         )
 }
@@ -61,7 +61,7 @@ fn simd_vectors_supported(fx: &FunctionCx<'_, '_, '_>) -> bool {
     matches!(fx.tcx.sess.target.arch, Arch::X86_64 | Arch::AArch64)
 }
 
-/// A 32-byte SIMD value has no native RAKIT type: the x64 backend lowers only
+/// A 32-byte SIMD value has no native CLIF type: the x64 backend lowers only
 /// 128-bit vectors, and `Type::by` does not build wider ones. Such values are
 /// therefore processed as two 16-byte halves, each reusing the existing 128-bit
 /// lowering. Returns the half type when `layout` is a 32-byte vector.
@@ -83,7 +83,7 @@ fn simd_half_ty<'tcx>(fx: &FunctionCx<'_, '_, 'tcx>, layout: TyAndLayout<'tcx>) 
         return None;
     }
     let half_lanes = u32::try_from(lane_count / 2).ok()?;
-    let half = fx.rakit_type(lane_ty)?.by(half_lanes)?;
+    let half = fx.clif_type(lane_ty)?.by(half_lanes)?;
     (half.is_vector() && half.bytes() == 16).then_some(half)
 }
 
@@ -192,7 +192,7 @@ fn simd_try_vector_binop<'tcx>(
         return false;
     }
     let lane_bytes = fx.layout_of(lane_ty).size.bytes();
-    let Some(vec_ty) = fx.rakit_type(lane_ty).and_then(|t| t.by(lane_count)) else {
+    let Some(vec_ty) = fx.clif_type(lane_ty).and_then(|t| t.by(lane_count)) else {
         return false;
     };
     if !vec_ty.is_vector() || vec_ty.bytes() != 16 {
@@ -277,12 +277,12 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             }
 
             simd_for_each_lane(fx, a, ret, &|fx, lane_ty, ret_lane_ty, lane| {
-                let ret_lane_rakit_ty = fx.rakit_type(ret_lane_ty).unwrap();
+                let ret_lane_clif_ty = fx.clif_type(ret_lane_ty).unwrap();
 
                 let from_signed = type_sign(lane_ty);
                 let to_signed = type_sign(ret_lane_ty);
 
-                rakit_int_or_float_cast(fx, lane, from_signed, ret_lane_rakit_ty, to_signed)
+                clif_int_or_float_cast(fx, lane, from_signed, ret_lane_clif_ty, to_signed)
             });
         }
 
@@ -309,8 +309,8 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             } else if lane_ty.is_integral()
                 && simd_mask_shape_matches(fx, ret.layout(), lane_ty, lane_count)
                 && simd_int_cmp_cc(lane_ty, intrinsic).is_some()
-                && let Some(lane_rakit_ty) = fx.rakit_type(lane_ty)
-                && let Some(vec_ty) = lane_rakit_ty.by(u32::try_from(lane_count).unwrap())
+                && let Some(lane_clif_ty) = fx.clif_type(lane_ty)
+                && let Some(vec_ty) = lane_clif_ty.by(u32::try_from(lane_count).unwrap())
                 && simd_cmp_lowers_to_vector_instr(&fx.tcx.sess.target.arch, vec_ty)
             {
                 // A single vector compare fills each lane with all-ones/all-zeros,
@@ -367,9 +367,9 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                                 fx.bcx.ins().icmp(IntCC::SignedGreaterThanOrEqual, x_lane, y_lane)
                             }
 
-                            // FIXME(bytecodealliance/wasmtime#8312): Replace with Rakit
+                            // FIXME(bytecodealliance/wasmtime#8312): Replace with Cranelift
                             // `fcmp` once `f16`/`f128` backend lowerings have been added to
-                            // Rakit.
+                            // Cranelift.
                             (ty::Float(_), sym::simd_eq) => {
                                 codegen_f16_f128::fcmp(fx, FloatCC::Equal, x_lane, y_lane)
                             }
@@ -652,11 +652,11 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             }
 
             // A splat is a single vector broadcast. Only fall back to per-lane
-            // writes for lane types without a RAKIT vector mapping (f16/f128) and
+            // writes for lane types without a CLIF vector mapping (f16/f128) and
             // for anything other than a natural 128-bit vector: the x64 backend
             // only lowers `splat` for the 16-byte vector types (i8x8/i8x32 and
             // other widths hit "should be implemented in ISLE").
-            let splat_ok = fx.rakit_type(lane_ty).is_some()
+            let splat_ok = fx.clif_type(lane_ty).is_some()
                 && !matches!(lane_ty.kind(), ty::Float(FloatTy::F16) | ty::Float(FloatTy::F128))
                 && ret.layout().size.bytes() == 16;
             if let Some(half_ty) = simd_half_ty(fx, ret.layout()) {
@@ -664,7 +664,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                 let splatted = fx.bcx.ins().splat(half_ty, scalar);
                 simd_write_halves(fx, ret, splatted, splatted);
             } else if splat_ok {
-                let vec_ty = crate::intrinsics::rakit_vector_type(fx.tcx, ret.layout());
+                let vec_ty = crate::intrinsics::clif_vector_type(fx.tcx, ret.layout());
                 let scalar = value.load_scalar(fx);
                 let splatted = fx.bcx.ins().splat(vec_ty, scalar);
                 ret.write_cvalue(fx, CValue::by_val(splatted, ret.layout()));
@@ -1224,7 +1224,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             intrinsic_args!(fx, args => (a); intrinsic);
 
             let (lane_count, lane_ty) = a.layout().ty.simd_size_and_type(fx.tcx);
-            let lane_rakit_ty = fx.rakit_type(lane_ty).unwrap();
+            let lane_clif_ty = fx.clif_type(lane_ty).unwrap();
 
             // The `fn simd_bitmask(vector) -> unsigned integer` intrinsic takes a
             // vector mask and returns the most significant bit (MSB) of each lane in the form
@@ -1285,7 +1285,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                 && simd_bitmask_uses_vhigh_bits(
                     &fx.tcx.sess.target.arch,
                     lane_count / 2,
-                    lane_rakit_ty,
+                    lane_clif_ty,
                 )
             {
                 // The low half supplies bits 0..lane_count/2 and the high half
@@ -1311,7 +1311,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             } else if simd_bitmask_uses_vhigh_bits(
                 &fx.tcx.sess.target.arch,
                 lane_count,
-                lane_rakit_ty,
+                lane_clif_ty,
             ) {
                 // `vhigh_bits` gathers the MSB of every lane into the low bits of
                 // an integer, which is exactly the bitmask contract.
@@ -1332,10 +1332,10 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
 
                     // extract sign bit of an int
                     let a_lane_sign =
-                        fx.bcx.ins().ushr_imm_u(a_lane, i64::from(lane_rakit_ty.bits() - 1));
+                        fx.bcx.ins().ushr_imm_u(a_lane, i64::from(lane_clif_ty.bits() - 1));
 
                     // shift sign bit into result
-                    let a_lane_sign = rakit_intcast(fx, a_lane_sign, res_type, false);
+                    let a_lane_sign = clif_intcast(fx, a_lane_sign, res_type, false);
                     res = fx.bcx.ins().ishl_imm_u(res, 1);
                     res = fx.bcx.ins().bor(res, a_lane_sign);
                 }
@@ -1397,7 +1397,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             let (val_lane_count, val_lane_ty) = val.layout().ty.simd_size_and_type(fx.tcx);
             let (mask_lane_count, _mask_lane_ty) = mask.layout().ty.simd_size_and_type(fx.tcx);
             assert_eq!(val_lane_count, mask_lane_count);
-            let lane_rakit_ty = fx.rakit_type(val_lane_ty).unwrap();
+            let lane_clif_ty = fx.clif_type(val_lane_ty).unwrap();
             let ptr_val = ptr.load_scalar(fx);
 
             let alignment =
@@ -1419,7 +1419,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                 fx.bcx.seal_block(if_enabled);
 
                 fx.bcx.switch_to_block(if_enabled);
-                let offset = lane_idx as i32 * lane_rakit_ty.bytes() as i32;
+                let offset = lane_idx as i32 * lane_clif_ty.bytes() as i32;
                 fx.bcx.ins().store(memflags, val_lane, ptr_val, Offset32::new(offset));
                 fx.bcx.ins().jump(next, &[]);
 
@@ -1441,7 +1441,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             assert_eq!(val_lane_count, mask_lane_count);
             assert_eq!(val_lane_count, ret_lane_count);
 
-            let lane_rakit_ty = fx.rakit_type(val_lane_ty).unwrap();
+            let lane_clif_ty = fx.clif_type(val_lane_ty).unwrap();
             let ret_lane_layout = fx.layout_of(ret_lane_ty);
 
             for lane_idx in 0..ptr_lane_count {
@@ -1452,14 +1452,14 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                 let if_enabled = fx.bcx.create_block();
                 let if_disabled = fx.bcx.create_block();
                 let next = fx.bcx.create_block();
-                let res_lane = fx.bcx.append_block_param(next, lane_rakit_ty);
+                let res_lane = fx.bcx.append_block_param(next, lane_clif_ty);
 
                 fx.bcx.ins().brif(mask_lane, if_enabled, &[], if_disabled, &[]);
                 fx.bcx.seal_block(if_enabled);
                 fx.bcx.seal_block(if_disabled);
 
                 fx.bcx.switch_to_block(if_enabled);
-                let res = fx.bcx.ins().load(lane_rakit_ty, MemFlagsData::trusted(), ptr_lane, 0);
+                let res = fx.bcx.ins().load(lane_clif_ty, MemFlagsData::trusted(), ptr_lane, 0);
                 fx.bcx.ins().jump(next, &[res.into()]);
 
                 fx.bcx.switch_to_block(if_disabled);
@@ -1484,7 +1484,7 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
             assert_eq!(val_lane_count, mask_lane_count);
             assert_eq!(val_lane_count, ret_lane_count);
 
-            let lane_rakit_ty = fx.rakit_type(val_lane_ty).unwrap();
+            let lane_clif_ty = fx.clif_type(val_lane_ty).unwrap();
             let ret_lane_layout = fx.layout_of(ret_lane_ty);
             let ptr_val = ptr.load_scalar(fx);
 
@@ -1503,16 +1503,16 @@ pub(super) fn codegen_simd_intrinsic_call<'tcx>(
                 let if_enabled = fx.bcx.create_block();
                 let if_disabled = fx.bcx.create_block();
                 let next = fx.bcx.create_block();
-                let res_lane = fx.bcx.append_block_param(next, lane_rakit_ty);
+                let res_lane = fx.bcx.append_block_param(next, lane_clif_ty);
 
                 fx.bcx.ins().brif(mask_lane, if_enabled, &[], if_disabled, &[]);
                 fx.bcx.seal_block(if_enabled);
                 fx.bcx.seal_block(if_disabled);
 
                 fx.bcx.switch_to_block(if_enabled);
-                let offset = lane_idx as i32 * lane_rakit_ty.bytes() as i32;
+                let offset = lane_idx as i32 * lane_clif_ty.bytes() as i32;
                 let res =
-                    fx.bcx.ins().load(lane_rakit_ty, memflags, ptr_val, Offset32::new(offset));
+                    fx.bcx.ins().load(lane_clif_ty, memflags, ptr_val, Offset32::new(offset));
                 fx.bcx.ins().jump(next, &[res.into()]);
 
                 fx.bcx.switch_to_block(if_disabled);

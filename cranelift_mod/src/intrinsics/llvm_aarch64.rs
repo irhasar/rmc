@@ -1181,7 +1181,7 @@ pub(super) fn codegen_aarch64_llvm_intrinsic_call<'tcx>(
 
             let (ret_lane_count, ret_lane_ty) = ret.layout().ty.simd_size_and_type(fx.tcx);
             let ret_lane_layout = fx.layout_of(ret_lane_ty);
-            let wide_ty = fx.rakit_type(ret_lane_ty).unwrap();
+            let wide_ty = fx.clif_type(ret_lane_ty).unwrap();
 
             for lane_idx in 0..ret_lane_count {
                 let base = lane_idx * 2;
@@ -1206,7 +1206,7 @@ pub(super) fn codegen_aarch64_llvm_intrinsic_call<'tcx>(
 
             let (ret_lane_count, ret_lane_ty) = ret.layout().ty.simd_size_and_type(fx.tcx);
             let ret_lane_layout = fx.layout_of(ret_lane_ty);
-            let wide_ty = fx.rakit_type(ret_lane_ty).unwrap();
+            let wide_ty = fx.clif_type(ret_lane_ty).unwrap();
 
             for lane_idx in 0..ret_lane_count {
                 let base = lane_idx * 2;
@@ -1227,8 +1227,8 @@ pub(super) fn codegen_aarch64_llvm_intrinsic_call<'tcx>(
             ));
             let msg = format!(
                 "{intrinsic} is not yet supported.\n\
-                 See https://github.com/rust-lang/rustc_codegen_rakit/issues/171\n\
-                 Please open an issue at https://github.com/rust-lang/rustc_codegen_rakit/issues"
+                 See https://github.com/rust-lang/rustc_codegen_cranelift/issues/171\n\
+                 Please open an issue at https://github.com/rust-lang/rustc_codegen_cranelift/issues"
             );
             crate::base::codegen_panic_nounwind(fx, &msg, fx.mir.span);
             return;

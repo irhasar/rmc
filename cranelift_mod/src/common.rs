@@ -24,7 +24,7 @@ pub(crate) fn pointer_ty(tcx: TyCtxt<'_>) -> types::Type {
     }
 }
 
-pub(crate) fn scalar_to_rakit_type(tcx: TyCtxt<'_>, scalar: Scalar) -> Type {
+pub(crate) fn scalar_to_clif_type(tcx: TyCtxt<'_>, scalar: Scalar) -> Type {
     match scalar.primitive() {
         Primitive::Int(int, _sign) => match int {
             Integer::I8 => types::I8,
@@ -35,19 +35,19 @@ pub(crate) fn scalar_to_rakit_type(tcx: TyCtxt<'_>, scalar: Scalar) -> Type {
         },
         Primitive::Float(float) => match float {
             Float::F16 => types::F16,
-            Float::F16B => bug!("f16b is not supported by the Rakit codegen backend"),
+            Float::F16B => bug!("f16b is not supported by the Cranelift codegen backend"),
             Float::F32 => types::F32,
             Float::F64 => types::F64,
-            Float::X87F80 => bug!("rakit does not support x87 floats"),
+            Float::X87F80 => bug!("cranelift does not support x87 floats"),
             Float::F128 => types::F128,
-            Float::PpcF128 => bug!("rakit does not support powerpc"),
+            Float::PpcF128 => bug!("cranelift does not support powerpc"),
         },
         // FIXME(erikdesjardins): handle non-default addrspace ptr sizes
         Primitive::Pointer(_) => pointer_ty(tcx),
     }
 }
 
-fn rakit_type_from_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<types::Type> {
+fn clif_type_from_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<types::Type> {
     Some(match ty.kind() {
         ty::Bool => types::I8,
         ty::Uint(size) => match size {
@@ -86,13 +86,13 @@ fn rakit_type_from_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<types::Ty
     })
 }
 
-fn rakit_pair_type_from_ty<'tcx>(
+fn clif_pair_type_from_ty<'tcx>(
     tcx: TyCtxt<'tcx>,
     ty: Ty<'tcx>,
 ) -> Option<(types::Type, types::Type)> {
     Some(match ty.kind() {
         ty::Tuple(types) if types.len() == 2 => {
-            (rakit_type_from_ty(tcx, types[0])?, rakit_type_from_ty(tcx, types[1])?)
+            (clif_type_from_ty(tcx, types[0])?, clif_type_from_ty(tcx, types[1])?)
         }
         ty::RawPtr(pointee_ty, _) | ty::Ref(_, pointee_ty, _) => {
             if tcx.type_has_metadata(*pointee_ty, ty::TypingEnv::fully_monomorphized()) {
@@ -113,7 +113,7 @@ pub(crate) fn codegen_icmp_imm(
 ) -> Value {
     let lhs_ty = fx.bcx.func.dfg.value_type(lhs);
     if lhs_ty == types::I128 {
-        // FIXME legalize `icmp_imm.i128` in Rakit
+        // FIXME legalize `icmp_imm.i128` in Cranelift
 
         let (lhs_lsb, lhs_msb) = fx.bcx.ins().isplit(lhs);
         let (rhs_lsb, rhs_msb) = (rhs as u128 as u64 as i64, (rhs as u128 >> 64) as u64 as i64);
@@ -315,9 +315,9 @@ pub(crate) fn create_wrapper_function(
     module.define_function(wrapper_func_id, &mut ctx).unwrap();
 }
 
-pub(crate) struct FunctionCx<'m, 'rakit, 'tcx: 'm> {
+pub(crate) struct FunctionCx<'m, 'clif, 'tcx: 'm> {
     pub(crate) module: &'m mut dyn Module,
-    pub(crate) debug_context: Option<&'rakit mut DebugContext>,
+    pub(crate) debug_context: Option<&'clif mut DebugContext>,
     pub(crate) tcx: TyCtxt<'tcx>,
     pub(crate) target_config: TargetFrontendConfig, // Cached from module
     pub(crate) pointer_type: Type,                  // Cached from module
@@ -330,7 +330,7 @@ pub(crate) struct FunctionCx<'m, 'rakit, 'tcx: 'm> {
     pub(crate) mir: &'tcx Body<'tcx>,
     pub(crate) fn_abi: &'tcx FnAbi<'tcx, Ty<'tcx>>,
 
-    pub(crate) bcx: FunctionBuilder<'rakit>,
+    pub(crate) bcx: FunctionBuilder<'clif>,
     pub(crate) block_map: IndexVec<BasicBlock, Block>,
     pub(crate) local_map: IndexVec<Local, CPlace<'tcx>>,
 
@@ -340,7 +340,7 @@ pub(crate) struct FunctionCx<'m, 'rakit, 'tcx: 'm> {
     /// During cleanup the exception pointer will be stored in this variable.
     pub(crate) exception_slot: Variable,
 
-    pub(crate) rakit_comments: crate::pretty_rakit::CommentWriter,
+    pub(crate) clif_comments: crate::pretty_clif::CommentWriter,
 
     pub(crate) inline_asm: String,
     pub(crate) inline_asm_index: u32,
@@ -348,7 +348,7 @@ pub(crate) struct FunctionCx<'m, 'rakit, 'tcx: 'm> {
     /// Whether the target can use SSE4.1 `roundss`/`roundsd`.
     ///
     /// `floor`/`ceil`/`trunc`/`nearest` lower to a single instruction only with
-    /// SSE4.1; on the x86-64 baseline Rakit instead emits a soft-float
+    /// SSE4.1; on the x86-64 baseline Cranelift instead emits a soft-float
     /// libcall. The integer round-trip used as the fallback is a few
     /// instructions longer, so it must not replace the native instruction when
     /// that instruction is available. Cached because `isa_flags()` allocates a
@@ -411,12 +411,12 @@ impl<'tcx> FunctionCx<'_, '_, 'tcx> {
         )
     }
 
-    pub(crate) fn rakit_type(&self, ty: Ty<'tcx>) -> Option<Type> {
-        rakit_type_from_ty(self.tcx, ty)
+    pub(crate) fn clif_type(&self, ty: Ty<'tcx>) -> Option<Type> {
+        clif_type_from_ty(self.tcx, ty)
     }
 
-    pub(crate) fn rakit_pair_type(&self, ty: Ty<'tcx>) -> Option<(Type, Type)> {
-        rakit_pair_type_from_ty(self.tcx, ty)
+    pub(crate) fn clif_pair_type(&self, ty: Ty<'tcx>) -> Option<(Type, Type)> {
+        clif_pair_type_from_ty(self.tcx, ty)
     }
 
     pub(crate) fn get_block(&self, bb: BasicBlock) -> Block {
@@ -437,7 +437,7 @@ impl<'tcx> FunctionCx<'_, '_, 'tcx> {
         debug_assert!(align.is_power_of_two(), "alignment must be a power of two (align={align})");
 
         let abi_align = if self.tcx.sess.target.arch == Arch::S390x { 8 } else { 16 };
-        // Rakit can only guarantee alignment up to the ABI alignment provided by the target.
+        // Cranelift can only guarantee alignment up to the ABI alignment provided by the target.
         // If the requested alignment is less than the abi_align it can be used directly.
         if align <= abi_align {
             let stack_slot = self.bcx.create_sized_stack_slot(StackSlotData {

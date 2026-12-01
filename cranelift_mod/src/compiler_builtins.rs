@@ -121,7 +121,7 @@ builtin_functions! {
     fn fminimumf128(a: f128, b: f128) -> f128;
     #[cfg(not(all(target_os = "windows", target_env = "gnu")))]
     fn fmaximumf128(a: f128, b: f128) -> f128;
-    // Rakit float libcalls
+    // Cranelift float libcalls
     fn fmaf(a: f32, b: f32, c: f32) -> f32;
     fn fma(a: f64, b: f64, c: f64) -> f64;
     fn floorf(f: f32) -> f32;

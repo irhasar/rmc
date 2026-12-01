@@ -56,7 +56,7 @@ mod allocator;
 mod analyze;
 mod base;
 mod cast;
-mod rakitprof;
+mod clifprof;
 mod codegen_f16_f128;
 mod codegen_i128;
 mod common;
@@ -74,15 +74,27 @@ mod main_shim;
 mod num;
 mod optimize;
 mod pointer;
-mod pretty_rakit;
+mod pretty_clif;
 mod toolchain;
 mod unsize;
 mod unwind_module;
 mod value_and_place;
 mod vtable;
 
-// Rakit optimization layer (its own crate).
-pub(crate) use crate::passes::{inliner, unroll};
+// Cranelift optimization layer (same crate).
+pub mod analyses;
+pub mod pass;
+pub mod passes;
+pub mod passtime;
+pub mod tunables;
+
+pub use analyses::Analyses;
+pub use pass::{Pass, PassCtx, PassManager};
+pub use passes::{
+    BlockMemForwardPass, BoundsCheckPass, DeadLoopPass, DivTestPass, IfConvertPass,
+    MemcpyInlinePass, RecLoopPass, RotatePass, SincosPass, StoreForwardPass, UnrollPass,
+};
+pub(crate) use passes::{inliner, unroll};
 
 mod prelude {
     pub(crate) use cranelift_codegen::Context;
@@ -122,14 +134,14 @@ impl<F: Fn() -> String> Drop for PrintOnPanic<F> {
     }
 }
 
-pub struct RakitCodegenBackend {
-    // Set by `init` if not already set. (E.g. by rakit.)
+pub struct CraneliftCodegenBackend {
+    // Set by `init` if not already set. (E.g. by clif.)
     pub config: Option<BackendConfig>,
 }
 
-impl CodegenBackend for RakitCodegenBackend {
+impl CodegenBackend for CraneliftCodegenBackend {
     fn name(&self) -> &'static str {
-        "rakit"
+        "cranelift"
     }
 
     fn init(&mut self, sess: &EarlySession) -> CodegenBackendInit {
@@ -137,14 +149,14 @@ impl CodegenBackend for RakitCodegenBackend {
 
         match (sess.target.requires_lto, sess.early_lto()) {
             (true, _) | (false, LtoCli::Yes | LtoCli::Fat | LtoCli::NoParam | LtoCli::Thin) => {
-                sess.dcx().fatal("LTO is not supported by rustc_codegen_rakit")
+                sess.dcx().fatal("LTO is not supported by rustc_codegen_cranelift")
             }
             (false, LtoCli::Unspecified | LtoCli::No) => {}
         }
 
         if sess.opts.cg.instrument_coverage() != InstrumentCoverage::No {
             sess.dcx()
-                .fatal("`-Cinstrument-coverage` is LLVM specific and not supported by Rakit");
+                .fatal("`-Cinstrument-coverage` is LLVM specific and not supported by Cranelift");
         }
 
         // Set `config` if not already set.
@@ -159,7 +171,7 @@ impl CodegenBackend for RakitCodegenBackend {
 
         CodegenBackendInit {
             global_backend_features: vec![],
-            // FIXME workaround for rust-lang/rustc_codegen_rakit#1717
+            // FIXME workaround for rust-lang/rustc_codegen_cranelift#1717
             replaced_intrinsics: vec![sym::fma],
             fallback_intrinsics: vec![sym::type_id_eq],
             thin_lto_supported: false,
@@ -198,8 +210,8 @@ impl CodegenBackend for RakitCodegenBackend {
 
         TargetConfig {
             internal_target_features: UnordSet::from_iter(target_features),
-            // `rustc_codegen_rakit` polyfills functionality not yet
-            // available in Rakit.
+            // `rustc_codegen_cranelift` polyfills functionality not yet
+            // available in Cranelift.
             has_reliable_f16: has_reliable_f16_f128,
             has_reliable_f16_math: has_reliable_f16_f128,
             has_reliable_f16b: false,
@@ -209,11 +221,11 @@ impl CodegenBackend for RakitCodegenBackend {
     }
 
     fn print_version(&self) {
-        println!("Rakit version: {}", cranelift_codegen::VERSION);
+        println!("Cranelift version: {}", cranelift_codegen::VERSION);
     }
 
     fn has_mnemonic(&self, sess: &Session, mnemonic: &str) -> bool {
-        // All Rakit supported targets support ret except for s390x
+        // All Cranelift supported targets support ret except for s390x
         mnemonic == "ret" && sess.target.arch != Arch::S390x
     }
 
@@ -234,7 +246,7 @@ impl CodegenBackend for RakitCodegenBackend {
             driver::jit::run_jit(tcx, self.target_cpu(tcx.sess), config.jit_args.clone());
 
             #[cfg(not(feature = "jit"))]
-            tcx.dcx().fatal("jit support was disabled when compiling rustc_codegen_rakit");
+            tcx.dcx().fatal("jit support was disabled when compiling rustc_codegen_cranelift");
         } else {
             let out = rustc_codegen_ssa::base::codegen_crate(driver::aot::AotDriver, tcx);
             crate::passtime::report("aot");
@@ -257,14 +269,14 @@ impl CodegenBackend for RakitCodegenBackend {
     }
 }
 
-/// Determine if the Rakit ir verifier should run.
+/// Determine if the Cranelift ir verifier should run.
 ///
-/// Returns true when `-Zverify-llvm-ir` is passed, the `RAKIT_ENABLE_VERIFIER` env var is set to
-/// 1 or when rakit is compiled with debug assertions enabled or false otherwise.
+/// Returns true when `-Zverify-llvm-ir` is passed, the `CLIF_ENABLE_VERIFIER` env var is set to
+/// 1 or when clif is compiled with debug assertions enabled or false otherwise.
 fn enable_verifier(sess: &Session) -> bool {
     sess.verify_llvm_ir()
         || cfg!(debug_assertions)
-        || env::var("RAKIT_ENABLE_VERIFIER").as_deref() == Ok("1")
+        || env::var("CLIF_ENABLE_VERIFIER").as_deref() == Ok("1")
 }
 
 fn target_tuple(sess: &Session) -> target_lexicon::Triple {
@@ -313,7 +325,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     use rustc_session::config::OptLevel;
     // `-C opt-level` is the single optimization-intensity knob (matching
     // rustc/LLVM and cg_clif): `0` skips the backend optimiser (egraph, LICM,
-    // ...) AND, via `set_optimize_for_runtime`, the Rakit pass layer and
+    // ...) AND, via `set_optimize_for_runtime`, the Cranelift pass layer and
     // inliner -- the standard "fastest build / debug" mode. `1/2/3/s/z` run
     // the full pipeline.
     let optimize = !matches!(sess.opts.optimize, OptLevel::No);
@@ -327,9 +339,9 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
         | OptLevel::Size
         | OptLevel::SizeMin
         | OptLevel::Aggressive => {
-            // LLVM maps `-O3` to a speed-only objective; rakit used to always
-            // ask Rakit for `speed_and_size`, which lets the backend prefer
-            // shorter encodings over the fastest ones. `RAKIT_OPT_LEVEL`
+            // LLVM maps `-O3` to a speed-only objective; clif used to always
+            // ask Cranelift for `speed_and_size`, which lets the backend prefer
+            // shorter encodings over the fastest ones. `CLIF_OPT_LEVEL`
             // overrides this for experimentation.
             let level = crate::tunables::opt_level().unwrap_or("speed_and_size");
             flags_builder.set("opt_level", level).unwrap();
@@ -337,7 +349,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     }
     // The single-pass allocator builds ~0.7% faster but is markedly slower at
     // runtime, so it stays an explicit, opt-in choice independent of opt-level.
-    if std::env::var_os("RAKIT_FASTALLOC").is_some() {
+    if std::env::var_os("CLIF_FASTALLOC").is_some() {
         flags_builder.set("regalloc_algorithm", "single_pass").unwrap();
     }
 
@@ -360,7 +372,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
         flags_builder.enable("enable_probestack").unwrap();
         flags_builder.set("probestack_strategy", "inline").unwrap();
     } else {
-        // __rakit_probestack is not provided and inline stack probes are only supported on
+        // __cranelift_probestack is not provided and inline stack probes are only supported on
         // AArch64, Riscv64 and x86_64.
         flags_builder.set("enable_probestack", "false").unwrap();
     }
@@ -376,7 +388,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
                 });
             if builder.enable(value).is_err() {
                 sess.dcx()
-                    .fatal("the specified target cpu isn't currently supported by Rakit.");
+                    .fatal("the specified target cpu isn't currently supported by Cranelift.");
             }
             builder
         }
@@ -386,7 +398,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
                     sess.dcx().fatal(format!("can't compile for {}: {}", target_tuple, err));
                 });
             if target_tuple.architecture == target_lexicon::Architecture::X86_64 {
-                // Only set the target cpu on x86_64 as Rakit is missing
+                // Only set the target cpu on x86_64 as Cranelift is missing
                 // the target cpu list for most other targets.
                 builder.enable(sess.target.cpu.as_ref()).unwrap();
             }
@@ -401,11 +413,11 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     // features, so a failed `enable` is ignored.
     let mut isa_builder = isa_builder;
     let cg_features = &sess.opts.cg.target_feature;
-    let debug = std::env::var_os("RAKIT_ISA_DEBUG").is_some();
+    let debug = std::env::var_os("CLIF_ISA_DEBUG").is_some();
 
-    // rustc spells the x86 features `avx2` / `sse4.1`, RAKIT's settings are
+    // rustc spells the x86 features `avx2` / `sse4.1`, CLIF's settings are
     // `has_avx2` / `has_sse41`, and one setting is spelled with an underscore.
-    fn rakit_setting(name: &str) -> String {
+    fn clif_setting(name: &str) -> String {
         match name {
             "avxvnni" => "has_avx_vnni".to_string(),
             other => format!("has_{}", other.replace('.', "")),
@@ -413,7 +425,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     }
 
     // `internal_target_features` adds the `-Ctarget-feature` flags to the
-    // target's own list; the raw strings are applied too so RAKIT-specific
+    // target's own list; the raw strings are applied too so CLIF-specific
     // names still work.
     let enabled: Vec<&str> = sess
         .internal_target_features
@@ -430,14 +442,14 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     for &name in &enabled {
         let mut res = isa_builder.enable(name);
         if res.is_err() {
-            res = isa_builder.enable(&rakit_setting(name));
+            res = isa_builder.enable(&clif_setting(name));
         }
         if debug {
-            eprintln!("rakit: target feature +{} -> {:?}", name, res);
+            eprintln!("clif: target feature +{} -> {:?}", name, res);
         }
     }
 
-    // RAKIT gates every VEX/EVEX encoding on `has_avx`, while rustc applies
+    // CLIF gates every VEX/EVEX encoding on `has_avx`, while rustc applies
     // `-Ctarget-feature` without resolving the implied features: `+avx2` alone
     // leaves `has_avx` unset and the backend silently keeps the SSE2 lowering.
     if matches!(target_tuple.architecture, target_lexicon::Architecture::X86_64) {
@@ -451,7 +463,7 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
         }
         if debug {
             eprintln!(
-                "rakit: avx widening -> avx={:?} avx2={:?}",
+                "clif: avx widening -> avx={:?} avx2={:?}",
                 wants_avx || wants_avx2,
                 wants_avx2
             );
@@ -460,16 +472,16 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
 
     for feat in sess.target.features.split(',').chain(cg_features.split(',')) {
         let Some(name) = feat.strip_prefix('-') else { continue };
-        let res = isa_builder.set(&rakit_setting(name), "false");
+        let res = isa_builder.set(&clif_setting(name), "false");
         if name == "c" {
             // rustc's `-c` turns off both halves of the RISC-V compressed
-            // preset, which RAKIT exposes as two settings; `set` rejects the
+            // preset, which CLIF exposes as two settings; `set` rejects the
             // preset name itself, so neither would otherwise be cleared.
             let _ = isa_builder.set("has_zca", "false");
             let _ = isa_builder.set("has_zcd", "false");
         }
         if debug {
-            eprintln!("rakit: target feature -{} -> {:?}", name, res);
+            eprintln!("clif: target feature -{} -> {:?}", name, res);
         }
     }
 
@@ -479,23 +491,8 @@ fn build_isa(sess: &Session, jit: bool) -> Arc<dyn TargetIsa + 'static> {
     }
 }
 
-/// This is the entrypoint for a hot plugged rustc_codegen_rakit
+/// This is the entrypoint for a hot plugged rustc_codegen_cranelift
 #[unsafe(no_mangle)]
 pub fn __rustc_codegen_backend() -> Box<dyn CodegenBackend> {
-    Box::new(RakitCodegenBackend { config: None })
+    Box::new(CraneliftCodegenBackend { config: None })
 }
-
-// IR-level optimization pipeline (formerly the separate `rakit-opt` crate;
-// merged into the backend so there is one crate and one build).
-pub mod analyses;
-pub mod pass;
-pub mod passes;
-pub mod passtime;
-pub mod tunables;
-
-pub use analyses::Analyses;
-pub use pass::{Pass, PassCtx, PassManager};
-pub use passes::{
-    BlockMemForwardPass, BoundsCheckPass, DeadLoopPass, DivTestPass, IfConvertPass,
-    MemcpyInlinePass, RecLoopPass, RotatePass, SincosPass, StoreForwardPass, UnrollPass,
-};

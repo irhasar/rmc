@@ -49,8 +49,8 @@ fn codegen_three_way_compare<'tcx>(
     lhs: Value,
     rhs: Value,
 ) -> CValue<'tcx> {
-    // This emits `(lhs > rhs) - (lhs < rhs)`, which is rakit's preferred form per
-    // <https://github.com/bytecodealliance/wasmtime/blob/8052bb9e3b792503b225f2a5b2ba3bc023bff462/rakit/codegen/src/prelude_opt.isle#L41-L47>
+    // This emits `(lhs > rhs) - (lhs < rhs)`, which is cranelift's preferred form per
+    // <https://github.com/bytecodealliance/wasmtime/blob/8052bb9e3b792503b225f2a5b2ba3bc023bff462/cranelift/codegen/src/prelude_opt.isle#L41-L47>
     let gt_cc = crate::num::bin_op_to_intcc(BinOp::Gt, signed);
     let lt_cc = crate::num::bin_op_to_intcc(BinOp::Lt, signed);
     let gt = fx.bcx.ins().icmp(gt_cc, lhs, rhs);
@@ -215,7 +215,7 @@ pub(crate) fn codegen_checked_int_binop<'tcx>(
         BinOp::Add => {
             /*let (val, c_out) = fx.bcx.ins().iadd_cout(lhs, rhs);
             (val, c_out)*/
-            // FIXME(CraneStation/rakit#849) legalize iadd_cout for i8 and i16
+            // FIXME(CraneStation/cranelift#849) legalize iadd_cout for i8 and i16
             let val = fx.bcx.ins().iadd(lhs, rhs);
             let has_overflow = if !signed {
                 fx.bcx.ins().icmp(IntCC::UnsignedLessThan, val, lhs)
@@ -229,7 +229,7 @@ pub(crate) fn codegen_checked_int_binop<'tcx>(
         BinOp::Sub => {
             /*let (val, b_out) = fx.bcx.ins().isub_bout(lhs, rhs);
             (val, b_out)*/
-            // FIXME(CraneStation/rakit#849) legalize isub_bout for i8 and i16
+            // FIXME(CraneStation/cranelift#849) legalize isub_bout for i8 and i16
             let val = fx.bcx.ins().isub(lhs, rhs);
             let has_overflow = if !signed {
                 fx.bcx.ins().icmp(IntCC::UnsignedGreaterThan, val, lhs)
@@ -318,8 +318,8 @@ pub(crate) fn codegen_saturating_int_binop<'tcx>(
     assert_eq!(lhs.layout().ty, rhs.layout().ty);
 
     let signed = type_sign(lhs.layout().ty);
-    let rakit_ty = fx.rakit_type(lhs.layout().ty).unwrap();
-    let (min, max) = type_min_max_value(&mut fx.bcx, rakit_ty, signed);
+    let clif_ty = fx.clif_type(lhs.layout().ty).unwrap();
+    let (min, max) = type_min_max_value(&mut fx.bcx, clif_ty, signed);
 
     let checked_res = crate::num::codegen_checked_int_binop(fx, bin_op, lhs, rhs);
     let (val, has_overflow) = checked_res.load_scalar_pair(fx);
@@ -357,7 +357,7 @@ pub(crate) fn codegen_float_binop<'tcx>(
     let rhs = in_rhs.load_scalar(fx);
 
     // FIXME(bytecodealliance/wasmtime#8312): Remove once backend lowerings have
-    // been added to Rakit.
+    // been added to Cranelift.
     let (lhs, rhs) = if *in_lhs.layout().ty.kind() == ty::Float(FloatTy::F16) {
         (codegen_f16_f128::f16_to_f32(fx, lhs), codegen_f16_f128::f16_to_f32(fx, rhs))
     } else {
@@ -365,7 +365,7 @@ pub(crate) fn codegen_float_binop<'tcx>(
     };
     let res = match bin_op {
         // FIXME(bytecodealliance/wasmtime#8312): Remove once backend lowerings
-        // have been added to Rakit.
+        // have been added to Cranelift.
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div
             if *in_lhs.layout().ty.kind() == ty::Float(FloatTy::F128) =>
         {
@@ -410,9 +410,9 @@ pub(crate) fn codegen_float_binop<'tcx>(
                 BinOp::Gt => FloatCC::GreaterThan,
                 _ => unreachable!(),
             };
-            // FIXME(bytecodealliance/wasmtime#8312): Replace with Rakit
+            // FIXME(bytecodealliance/wasmtime#8312): Replace with Cranelift
             // `fcmp` once `f16`/`f128` backend lowerings have been added to
-            // Rakit.
+            // Cranelift.
             let val = codegen_f16_f128::fcmp(fx, fltcc, lhs, rhs);
             return CValue::by_val(val, fx.layout_of(fx.tcx.types.bool));
         }
@@ -420,7 +420,7 @@ pub(crate) fn codegen_float_binop<'tcx>(
     };
 
     // FIXME(bytecodealliance/wasmtime#8312): Remove once backend lowerings have
-    // been added to Rakit.
+    // been added to Cranelift.
     let res = if *in_lhs.layout().ty.kind() == ty::Float(FloatTy::F16) {
         codegen_f16_f128::f32_to_f16(fx, res)
     } else {
@@ -492,13 +492,13 @@ fn codegen_ptr_binop<'tcx>(
     }
 }
 
-// In Rust floating point min and max don't propagate NaN (not even SNaN). In Rakit they do
+// In Rust floating point min and max don't propagate NaN (not even SNaN). In Cranelift they do
 // however. For this reason it is necessary to use `a.is_nan() ? b : (a >= b ? b : a)` for
 // `minimum_number_nsz` and `a.is_nan() ? b : (a <= b ? b : a)` for `maximum_number_nsz`. NaN checks
 // are done by comparing a float against itself. Only in case of NaN is it not equal to itself.
 pub(crate) fn codegen_float_min(fx: &mut FunctionCx<'_, '_, '_>, a: Value, b: Value) -> Value {
-    // FIXME(bytecodealliance/wasmtime#8312): Replace with Rakit `fcmp` once
-    // `f16`/`f128` backend lowerings have been added to Rakit.
+    // FIXME(bytecodealliance/wasmtime#8312): Replace with Cranelift `fcmp` once
+    // `f16`/`f128` backend lowerings have been added to Cranelift.
     let a_is_nan = codegen_f16_f128::fcmp(fx, FloatCC::NotEqual, a, a);
     let a_ge_b = codegen_f16_f128::fcmp(fx, FloatCC::GreaterThanOrEqual, a, b);
     let temp = fx.bcx.ins().select(a_ge_b, b, a);
@@ -506,8 +506,8 @@ pub(crate) fn codegen_float_min(fx: &mut FunctionCx<'_, '_, '_>, a: Value, b: Va
 }
 
 pub(crate) fn codegen_float_max(fx: &mut FunctionCx<'_, '_, '_>, a: Value, b: Value) -> Value {
-    // FIXME(bytecodealliance/wasmtime#8312): Replace with Rakit `fcmp` once
-    // `f16`/`f128` backend lowerings have been added to Rakit.
+    // FIXME(bytecodealliance/wasmtime#8312): Replace with Cranelift `fcmp` once
+    // `f16`/`f128` backend lowerings have been added to Cranelift.
     let a_is_nan = codegen_f16_f128::fcmp(fx, FloatCC::NotEqual, a, a);
     let a_le_b = codegen_f16_f128::fcmp(fx, FloatCC::LessThanOrEqual, a, b);
     let temp = fx.bcx.ins().select(a_le_b, b, a);

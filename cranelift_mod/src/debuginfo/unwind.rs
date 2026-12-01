@@ -268,7 +268,7 @@ impl UnwindContext {
         // GCC expects a terminating "empty" length, so write a 0 length at the end of the table.
         eh_frame.extend(&[0, 0, 0, 0]);
 
-        // FIXME support unregistering unwind tables once rakit-jit supports deallocating
+        // FIXME support unregistering unwind tables once cranelift-jit supports deallocating
         // individual functions
         let eh_frame = ManuallyDrop::new(eh_frame);
 

@@ -130,15 +130,15 @@ impl<'tcx> CValue<'tcx> {
         let layout = self.1;
         match self.0 {
             CValueInner::ByRef(ptr, None) => {
-                let rakit_ty = match layout.backend_repr {
-                    BackendRepr::Scalar(scalar) => scalar_to_rakit_type(fx.tcx, scalar),
+                let clif_ty = match layout.backend_repr {
+                    BackendRepr::Scalar(scalar) => scalar_to_clif_type(fx.tcx, scalar),
                     BackendRepr::SimdVector { element, count } => {
-                        scalar_to_rakit_type(fx.tcx, element).by(count.as_u32()).unwrap()
+                        scalar_to_clif_type(fx.tcx, element).by(count.as_u32()).unwrap()
                     }
                     _ => unreachable!("{:?}", layout.ty),
                 };
                 let flags = MemFlagsData::new().with_notrap();
-                ptr.load(fx, rakit_ty, flags)
+                ptr.load(fx, clif_ty, flags)
             }
             CValueInner::ByVal(value) => value,
             CValueInner::ByRef(_, Some(_)) => bug!("load_scalar for unsized value not allowed"),
@@ -157,11 +157,11 @@ impl<'tcx> CValue<'tcx> {
                     _ => unreachable!("load_scalar_pair({:?})", self),
                 };
                 let b_offset = Offset32::new(b_offset.bytes().try_into().unwrap());
-                let rakit_ty1 = scalar_to_rakit_type(fx.tcx, a_scalar);
-                let rakit_ty2 = scalar_to_rakit_type(fx.tcx, b_scalar);
+                let clif_ty1 = scalar_to_clif_type(fx.tcx, a_scalar);
+                let clif_ty2 = scalar_to_clif_type(fx.tcx, b_scalar);
                 let flags = MemFlagsData::new().with_notrap();
-                let val1 = ptr.load(fx, rakit_ty1, flags);
-                let val2 = ptr.offset(fx, b_offset).load(fx, rakit_ty2, flags);
+                let val1 = ptr.load(fx, clif_ty1, flags);
+                let val2 = ptr.offset(fx, b_offset).load(fx, clif_ty2, flags);
                 (val1, val2)
             }
             CValueInner::ByRef(_, Some(_)) => {
@@ -215,7 +215,7 @@ impl<'tcx> CValue<'tcx> {
         let lane_layout = fx.layout_of(lane_ty);
         assert!(lane_idx < lane_count);
 
-        // A SIMD value may be register-resident (a `ByVal` RAKIT vector). Reading a
+        // A SIMD value may be register-resident (a `ByVal` CLIF vector). Reading a
         // lane addresses memory, so spill it first; `force_stack` is a no-op for
         // an already addressable value.
         let (ptr, meta) = self.force_stack(fx);
@@ -260,7 +260,7 @@ impl<'tcx> CValue<'tcx> {
         let lane_layout = fx.layout_of(lane_ty);
         let (ptr, meta) = self.force_stack(fx);
         assert!(meta.is_none());
-        let lane_idx = rakit_intcast(fx, lane_idx, fx.pointer_type, false);
+        let lane_idx = clif_intcast(fx, lane_idx, fx.pointer_type, false);
         let field_offset = fx.bcx.ins().imul_imm_u(lane_idx, lane_layout.size.bytes() as i64);
         let field_ptr = ptr.offset_value(fx, field_offset);
         CValue::by_ref(field_ptr, lane_layout)
@@ -275,7 +275,7 @@ impl<'tcx> CValue<'tcx> {
         assert_eq!(const_val.size(), layout.size, "{:#?}: {:?}", const_val, layout);
         use cranelift_codegen::ir::immediates::{Ieee16, Ieee32, Ieee64, Ieee128};
 
-        let rakit_ty = fx.rakit_type(layout.ty).unwrap();
+        let clif_ty = fx.clif_type(layout.ty).unwrap();
 
         let val = match layout.ty.kind() {
             ty::Uint(UintTy::U128) | ty::Int(IntTy::I128) => {
@@ -292,7 +292,7 @@ impl<'tcx> CValue<'tcx> {
             | ty::RawPtr(..)
             | ty::FnPtr(..) => {
                 let raw_val = const_val.size().truncate(const_val.to_bits(layout.size));
-                fx.bcx.ins().iconst(rakit_ty, raw_val as i64)
+                fx.bcx.ins().iconst(clif_ty, raw_val as i64)
             }
             ty::Float(FloatTy::F16) => {
                 fx.bcx.ins().f16const(Ieee16::with_bits(u16::from(const_val)))
@@ -386,7 +386,7 @@ impl<'tcx> CPlace<'tcx> {
         local: Local,
         layout: TyAndLayout<'tcx>,
     ) -> CPlace<'tcx> {
-        let var = fx.bcx.declare_var(fx.rakit_type(layout.ty).unwrap());
+        let var = fx.bcx.declare_var(fx.clif_type(layout.ty).unwrap());
         CPlace { inner: CPlaceInner::Var(local, var), layout }
     }
 
@@ -395,7 +395,7 @@ impl<'tcx> CPlace<'tcx> {
         local: Local,
         layout: TyAndLayout<'tcx>,
     ) -> CPlace<'tcx> {
-        let (ty1, ty2) = fx.rakit_pair_type(layout.ty).unwrap();
+        let (ty1, ty2) = fx.clif_pair_type(layout.ty).unwrap();
         let var1 = fx.bcx.declare_var(ty1);
         let var2 = fx.bcx.declare_var(ty2);
         CPlace { inner: CPlaceInner::VarPair(local, var1, var2), layout }
@@ -546,7 +546,7 @@ impl<'tcx> CPlace<'tcx> {
 
         assert_eq!(self.layout().size, from.layout().size);
 
-        if fx.rakit_comments.enabled() {
+        if fx.clif_comments.enabled() {
             let inst = fx.bcx.func.layout.last_inst(fx.bcx.current_block().unwrap()).unwrap();
             fx.add_post_comment(
                 inst,
@@ -578,7 +578,7 @@ impl<'tcx> CPlace<'tcx> {
                         }
                     },
                 };
-                let dst_ty = fx.rakit_type(self.layout().ty).unwrap();
+                let dst_ty = fx.clif_type(self.layout().ty).unwrap();
                 transmute_scalar(fx, var, data, dst_ty);
             }
             CPlaceInner::VarPair(_local, var1, var2) => {
@@ -592,7 +592,7 @@ impl<'tcx> CPlace<'tcx> {
                         CValue(CValueInner::ByRef(ptr, None), dst_layout).load_scalar_pair(fx)
                     }
                 };
-                let (dst_ty1, dst_ty2) = fx.rakit_pair_type(self.layout().ty).unwrap();
+                let (dst_ty1, dst_ty2) = fx.clif_pair_type(self.layout().ty).unwrap();
                 transmute_scalar(fx, var1, data1, dst_ty1);
                 transmute_scalar(fx, var2, data2, dst_ty2);
             }
@@ -631,7 +631,7 @@ impl<'tcx> CPlace<'tcx> {
                             // A 128-bit SIMD value is copied with one vector load
                             // and one vector store. `emit_small_memory_copy` below
                             // would split the 16 bytes into two `i64` loads and two
-                            // `i64` stores, and rakit bounces every SIMD op
+                            // `i64` stores, and clif bounces every SIMD op
                             // through such a stack slot, so the difference is paid
                             // on each operation. Wider vectors (`__m256i` without
                             // AVX) have no single store, so they keep the memcpy.
@@ -813,7 +813,7 @@ impl<'tcx> CPlace<'tcx> {
             CPlaceInner::Var(_, _) => unreachable!(),
             CPlaceInner::VarPair(_, _, _) => unreachable!(),
             CPlaceInner::Addr(ptr, None) => {
-                let lane_idx = rakit_intcast(fx, lane_idx, fx.pointer_type, false);
+                let lane_idx = clif_intcast(fx, lane_idx, fx.pointer_type, false);
                 let field_offset = fx
                     .bcx
                     .ins()
@@ -893,7 +893,7 @@ pub(crate) fn assert_assignable<'tcx>(
     limit: usize,
 ) {
     if limit == 0 {
-        // assert_assignable exists solely to catch bugs in rakit. it isn't necessary for
+        // assert_assignable exists solely to catch bugs in clif. it isn't necessary for
         // soundness. don't attempt to check deep types to avoid exponential behavior in certain
         // cases.
         return;
