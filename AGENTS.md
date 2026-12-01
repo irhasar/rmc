@@ -6695,3 +6695,19 @@ session tuning Ion's weights. p2's remaining 2.2x is: (a) `SipHash::write` is
 non-generic and frozen in the prebuilt libstd (~2/3 of the hash half, needs a
 cross-CGU inliner or LTO), and (b) `partition_lomuto_branchless_cyclic` scalar
 codegen. Neither is reachable from regalloc knobs.
+### Two corrections after the constant-pool session
+- **p8's lane factor is no longer a lever.** Post constant pool (spills 23 -> 13)
+  the sweep `RAKIT_LANE_FACTOR` 4/6/8/10 all produce the *same* code
+  (`(%rsp)`=13, `imul`=5) and 21.6-21.9 ms. p8 is at its floor for this shape;
+  the remaining 22 vs 18 ms is the scalar `imul` recurrence latency, not spills
+  and not the factor. Do not re-sweep it.
+- **p9 is 1.06x, not 1.27x.** Standalone, interleaved, min of 9 x3:
+  LLVM **30.2/30.4/30.6**, Rakit **32.1/32.1/32.3 ms**. The `allaxes.sh` p9 M
+  row (38 ms) is contention-inflated - that harness alternates three backends
+  and its run-wall column is noisy on this box. Quote standalone numbers for
+  p9; the allaxes row is only a pass/fail gate.
+**Cross-CGU inlining is not implementable at the rakit-opt level**: an rlib's
+function bodies are machine code, not CLIF, and each CGU is compiled
+independently so `CguBodies` never contains another CGU's body. The only real
+route is MIR-level inlining (`-Zinline-mir` / `cross-crate-inline-threshold`),
+which is a front-end option the codegen backend cannot set.
