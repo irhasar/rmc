@@ -6642,3 +6642,32 @@ loop-carried chain regresses: **p5 5.6 -> 5.9 ms (+5%)** (its folded loop is
 Verified: build clean, difftest 14 OK, regressions.sh all fixtures pass.
 Possible future refinement: use the pool only when the constant has more than
 one use (a single `movabs` hoists for free).
+### fabs mask via the constant pool: measured NEUTRAL, reverted
+With the pool in place, `(lower (fabs $F32 x))` was rewritten from
+`x64_andps x (xmm_new (imm $F32 0x7fffffff))` (mov imm + movd + andps) to
+`x64_andps x (emit_xmm_mem_128_le_const 0x7fffffff)` (`andps mem128(%rip)`).
+It fires (16 `andps (%rip)` sites in p4, difftest 14 OK) but is **neutral on
+runtime** (p4 60.0/60.1/59.9 -> 60.1/59.1/60.2 ms, min of 9 x3) and **grows**
+`.text` by 208 B (797506 -> 797714). The dot loop is an `addss` latency chain,
+so the mask was never on the critical path. Reverted.
+Lesson: `fabs`'s mask is not where p4's gap lives; do not retry without a
+profile that puts it on a hot dependency chain.
+
+### Where the remaining LLVM gaps are (current, allaxes CREPS=2 RREPS=5)
+Run wall L/U/M, 45/45 `ok`: p1 83/109/**57**, p2 17/154/38, p3 37/116/41,
+p4 56/157/62, p5 58/916/**7**, p6 58/903/**7**, p7 43/99/**36**, p8 18/40/22,
+p9 30/85/38; `h_*` all ties. **Rakit beats upstream cg_clif on every program**;
+the remaining gaps are all vs LLVM and are the documented structural ones:
+- p2 (2.2x): rakit-built std `slice::sort`/`hashbrown` codegen - regalloc spills
+  in `partition_lomuto_branchless_cyclic` + scalar SipHash. Needs regalloc work,
+  not a pass.
+- p8 (1.22x): the lane loop is now register-only (the remaining `(%rsp)` refs are
+  callee-save prologue/epilogue); the gap is the scalar `imul` recurrence
+  latency. LLVM's edge is a different lane scheme, not spills.
+- p9 (1.27x in allaxes, 31.9 ms standalone): 85% `sinf`; the loop reloads
+  `a.ptr`/`a.len` and LICM cannot hoist them (no `readonly` flag).
+- p3 (1.11x) / p4 (1.11x): `core::fmt` + `alloc` codegen inside the rakit-built
+  std, and p4's `addss` latency chain + LLVM's 4x unroll.
+Every cheap pass-level lever tried so far is measured and recorded above;
+closing these needs regalloc quality (`vendor/rakit-codegen`) or a cross-CGU
+inliner.
