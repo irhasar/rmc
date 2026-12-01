@@ -6854,3 +6854,27 @@ names**, so the patches contain real code changes and zero rename noise.
 - **Verified**: `./y.sh build --sysroot rakit` succeeds and all 9 benchmark
   programs print byte-identical output to `rakit/`; `.text` is byte-identical
   in size (p1 794538, p4 797506). So the restructure changes no codegen.
+
+## Session (2026-11-30, final) — `vendor/` is generated, never committed
+Supersedes the vendor part of both entries above.
+- **The repository has no `vendor/`.** `cranelift_mod/vendor/` is in
+  `.gitignore` and is created at build time by `patches/fetch-vendor.sh`, which
+  runs `cargo vendor` against a throwaway manifest pinned to
+  `cranelift-codegen =0.137.0`, `cranelift-object =0.137.0`,
+  `regalloc2 =0.15.3` and copies just those three crates out. `y.sh` runs it
+  when `vendor/` is missing, then `patches/apply-vendor.sh`.
+- Everything else (frontend, module, native, jit, entity, bforest, bitset,
+  control, isle, codegen-shared, codegen-meta, assembler-x64,
+  assembler-x64-meta, srcgen) is a plain crates.io dependency, exactly like
+  upstream `cg_clif`; `[patch.crates-io]` redirects only the three vendored
+  crates.
+- **Why vendor cannot be removed outright**: `[patch.crates-io]` needs a local
+  path, and a cargo registry source cannot be patched in place (it lives
+  outside the repo, is re-extracted, and is checksummed). Pristine-and-generated
+  is the only way to have both "no vendor in git" and "patches applied".
+- The generated crates have `.cargo-checksum.json` deleted before patching, so
+  cargo does not reject the modified files.
+- **Verified from a completely deleted `vendor/`**: fetch -> patch -> build all
+  succeed, 9/9 benchmark outputs byte-identical to `rakit/`, `.text` identical
+  (p1_arith 794538).
+- Trade-off, deliberate: the **first** build needs network access to crates.io.

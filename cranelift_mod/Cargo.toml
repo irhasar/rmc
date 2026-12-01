@@ -30,7 +30,7 @@ smallvec = "1.8.1"
 [patch.crates-io]
 cranelift-codegen = { path = "vendor/cranelift-codegen" }
 cranelift-object = { path = "vendor/cranelift-object" }
-regalloc2 = { path = "vendor/regalloc2-0.15.3" }
+regalloc2 = { path = "vendor/regalloc2" }
 
 #gimli = { path = "../" }
 
