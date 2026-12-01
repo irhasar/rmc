@@ -6775,3 +6775,26 @@ fix for p2's partition is a bounded refinement of `analyze`: an address stored
 into another slot that is itself private/confined does not escape** (a
 slot-to-slot containment relation, iterated to a fixpoint). That is the
 remaining p2 lever; do not retry the dataflow-fixpoint alone.
+### p2's other hot symbol: the same aggregate-move problem, measured
+`hashbrown::rustc_entry` is **23.2%** of p2 (the largest single symbol). Its
+220 instructions carry **75 `(%rsp)` refs and 0 calls**, and the head of the
+function is a chain of redundant aggregate copies through stack slots:
+```
+mov %rcx,0x190(%rsp); mov %rax,0x198(%rsp); movq $0,0x1a0(%rsp)
+xor 0x3a6(%rip),%rdx; mov %rdx,0x170(%rsp)      <- build the 40-byte Sip state
+movdqu 0x170(%rsp),%xmm1; movdqu %xmm1,0x128(%rsp)   <- copy 16B slot->slot
+movdqu 0x180(%rsp),%xmm2; movdqu %xmm2,0x138(%rsp)
+movdqu 0x190(%rsp),%xmm3; movdqu %xmm3,0x148(%rsp)
+movdqu 0x1a0(%rsp),%xmm4; movdqu %xmm4,0x158(%rsp)
+mov 0x1b0(%rsp),%rsi;     mov %rsi,0x168(%rsp)
+movdqu 0x128(%rsp),%xmm6; movdqu %xmm6,0xe0(%rsp)     <- copied again
+```
+So p2's 2.2x is, in both hot symbols, the frontend materialising aggregates
+(`SipHasher` state, `RandomState`, closure env) in stack slots and copying them
+field-by-field / 16 bytes at a time. `store_forward` cannot fold these because
+the slots are not private (addresses are handed to sibling slots / escaping).
+This is one structural item - **aggregate locals must stay in SSA values** -
+not two independent bugs, and it is the only remaining route to p2.
+`RAKIT_SF_DEBUG` shows the pass does run (189 functions) and does forward
+elsewhere (xblk counts > 0), so it is the escape/privacy gate, not the pass
+being absent.
